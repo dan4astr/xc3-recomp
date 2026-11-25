@@ -329,7 +329,9 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
     int ds = f.depth || f.stencil;
     if (ds && (ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if (!ds && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    if ((d->flags & NVN_TEXTURE_FLAGS_IMAGE) && (ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && samples == 1)
+    static int storage_all = -1;   // sand-debug: XC3_STORAGE_ALL=1 gives every colour target storage usage (issue 108)
+    if (storage_all < 0) { const char *e = getenv("XC3_STORAGE_ALL"); storage_all = e && *e == '1'; if (storage_all) rt_log("sand-debug: XC3_STORAGE_ALL on"); }
+    if (((d->flags & NVN_TEXTURE_FLAGS_IMAGE) || (storage_all && !ds && (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) && (ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && samples == 1)
         usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageCreateFlags flags = ds ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;   // format-reinterpreting views
     if (type == VK_IMAGE_TYPE_2D && layers >= 6 && w == h && samples == 1) flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;

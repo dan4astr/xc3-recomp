@@ -509,12 +509,16 @@ static VkFormat storage_view_format(const VkTexImage *img, int sfmt) {
     return ok[sfmt] ? f : img->format;
 }
 
+// sand-debug: why the last get_view gave no view (issue 108)
+static __thread const char *gv_why;
+static VkImageView gv_null(const char *why) { gv_why = why; return VK_NULL_HANDLE; }
+
 static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, int hv, uint16_t rtype, int storage,
                             int sfmt) {
     VkImageViewType vt = res_view_type(rtype);
     int ms = (rtype & 0x200) != 0;
-    if ((img->samples > 1) != ms || (storage && ms)) return VK_NULL_HANDLE;
-    if (storage && !(img->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return VK_NULL_HANDLE;
+    if ((img->samples > 1) != ms || (storage && ms)) return gv_null("ms_mismatch");
+    if (storage && !(img->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return gv_null("no_storage_usage");
     int cube = vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
     int ok = 0;
     switch (vt) {
@@ -527,23 +531,23 @@ static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, 
         break;
     default: ok = img->type == VK_IMAGE_TYPE_2D; break;
     }
-    if (!ok) return VK_NULL_HANDLE;
+    if (!ok) return gv_null("view_type");
     uint32_t l0 = hv && v->set_levels ? v->base_level : 0;
-    if (l0 >= img->levels) return VK_NULL_HANDLE;
+    if (l0 >= img->levels) return gv_null("base_level");
     uint32_t nl = hv && v->set_levels && v->nlevels ? v->nlevels : img->levels - l0;
     if (l0 + nl > img->levels) nl = img->levels - l0;
     if (storage) nl = 1;
     uint32_t y0 = 0, ny = 1;
     if (vt != VK_IMAGE_VIEW_TYPE_3D) {
         y0 = hv && v->set_layers ? v->min_layer : 0;
-        if (y0 >= img->layers) return VK_NULL_HANDLE;
+        if (y0 >= img->layers) return gv_null("min_layer");
         uint32_t rest = hv && v->set_layers && v->nlayers ? v->nlayers : img->layers - y0;
         if (y0 + rest > img->layers) rest = img->layers - y0;
         if (vt == VK_IMAGE_VIEW_TYPE_1D || vt == VK_IMAGE_VIEW_TYPE_2D) ny = 1;
         else if (vt == VK_IMAGE_VIEW_TYPE_CUBE) ny = 6;
         else if (vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) ny = rest / 6 * 6;
         else ny = rest;
-        if (!ny || y0 + ny > img->layers) return VK_NULL_HANDLE;
+        if (!ny || y0 + ny > img->layers) return gv_null("layer_count");
     }
     if (storage && cube) vt = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     uint32_t aspect = vk_exec_view_aspect(img, v, hv);
@@ -575,7 +579,7 @@ static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, 
                                        .usage = VK_IMAGE_USAGE_STORAGE_BIT};
     if (fmt != img->format) ci.pNext = &suse;
     VkImageView view;
-    if (vkCreateImageView(vk_ctx()->device, &ci, NULL, &view) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (vkCreateImageView(vk_ctx()->device, &ci, NULL, &view) != VK_SUCCESS) return gv_null("create_failed");
     ViewNode *n = malloc(sizeof *n);
     if (!n) rt_fatal("vk: out of memory");
     *n = (ViewNode){nvn_hm_get(&views_by_image, &img->image), k, view};
@@ -1276,6 +1280,19 @@ static void tex_info_full(VkExec *ex, const GfxShaderRes *r, uint64_t h, int sto
         int hv;
         const VkTexImage *img = vk_texture_by_id_locked((int)(h & 0xfffff), &v, &hv);
         if (img) view = get_view(ex, img, &v, hv, r->type, storage, r->format), *image = img->image;
+        if (storage) {
+            static int seen_n; static struct { VkImage im; int null; int sf; } seen[96];
+            int isnull = !view, known = 0;
+            for (int i = 0; i < seen_n; i++) if (seen[i].im == (img ? img->image : 0) && seen[i].null == isnull && seen[i].sf == r->format) known = 1;
+            if (!known && seen_n < 96) {
+                seen[seen_n].im = img ? img->image : 0, seen[seen_n].null = isnull, seen[seen_n].sf = r->format, seen_n++;
+                if (img) rt_log("sand-debug: storage fs h %#llx type %#x sfmt %d (vk %d) img fmt %d %ux%u lv %u ly %u smp %u usage %#x blockv %d aspect %#x hv %d -> view %s%s fmt %d",
+                    (unsigned long long)h, (unsigned)r->type, r->format, r->format > 0 && r->format < 40 ? (int)tex_format[r->format] : -1,
+                    (int)img->format, img->width, img->height, img->levels, img->layers, img->samples, (unsigned)img->usage, img->block_views, (unsigned)img->aspect, hv,
+                    view ? "ok" : "NULL ", view ? "" : (gv_why ? gv_why : "?"), view ? (int)storage_view_format(img, r->format) : -1);
+                else rt_log("sand-debug: storage fs h %#llx type %#x sfmt %d: no texture -> dummy", (unsigned long long)h, (unsigned)r->type, r->format);
+            }
+        }
         if (img && storage) vk_texture_storage_bound_locked(img);
         if (img && !storage && ex->nfbl && in_fbl(ex, img->image)) layout = VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT;
         if (!storage && !separate) {
