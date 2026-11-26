@@ -27,6 +27,7 @@
 // API headers in third_party/ffx_api are AMD's, unmodified (MIT), but for the Vulkan one, declared below. The DLL
 // records its dispatches straight into the command buffer, so the recorder thread (vk_rec.h) is drained first: the
 // calls stay in order. DLSS does the same through Streamline.
+#include <stdlib.h>
 #include "vk.h"
 
 #include <float.h>
@@ -136,12 +137,50 @@ static int knob(const char *key) {   // test keys, unset by default
 // Called for every draw's fragment shader: the hash is kept on the shader (gfx_shader_spirv_fnv), so a draw costs a
 // few compares. A 256-entry memo keyed by the shader pointer used to sit here; a town's few thousand fragment shaders
 // kept evicting each other, and most draws hashed their SPIR-V again.
+// fork debug (Steam Deck RADV): XC3_TUP_HASHES=h1,h2,h3,h4 adds this GPU's hashes of draws 1-4;
+// XC3_TUP_HASHLOG=1 logs the fragment shaders drawn before draw 5, to find them.
+static uint64_t extra_hash[VK_TUP_ROLES];
+static void extra_hashes(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    const char *e = getenv("XC3_TUP_HASHES");
+    if (!e) return;
+    for (int r = 1; r <= 4 && *e; r++) {
+        char *end;
+        extra_hash[r] = strtoull(e, &end, 16);
+        e = *end == ',' ? end + 1 : end;
+    }
+    rt_log("vk: temporal upscale: XC3_TUP_HASHES %016llx %016llx %016llx %016llx", (unsigned long long)extra_hash[1],
+           (unsigned long long)extra_hash[2], (unsigned long long)extra_hash[3], (unsigned long long)extra_hash[4]);
+}
+
 int vk_tup_role(const GfxShader *fs) {
     if (!fs) return VK_TUP_NONE;
     uint64_t h = gfx_shader_spirv_fnv(fs);
+    extra_hashes();
     int role = VK_TUP_NONE;
     for (int r = 1; r < VK_TUP_ROLES; r++)
-        if (h == ROLE_HASH[r] || h == ROLE_HASH_INTEL[r]) role = r;
+        if (h == ROLE_HASH[r] || h == ROLE_HASH_INTEL[r] || (extra_hash[r] && h == extra_hash[r])) role = r;
+    {
+        static __thread uint64_t ring[16];
+        static __thread unsigned n;
+        static unsigned dumps;
+        static int on = -1;
+        if (on < 0) on = getenv("XC3_TUP_HASHLOG") && strcmp(getenv("XC3_TUP_HASHLOG"), "0");
+        if (on) {
+            if (role == VK_TUP_LAST && dumps < 6) {
+                dumps++;
+                char b[16 * 18 + 1];
+                size_t o = 0;
+                unsigned k0 = n > 16 ? n - 16 : 0;
+                for (unsigned k = k0; k < n; k++) o += (size_t)snprintf(b + o, sizeof b - o, " %016llx", (unsigned long long)ring[k % 16]);
+                b[o] = 0;
+                rt_log("vk: tup hashlog: before draw 5, oldest first:%s", b);
+            }
+            if (!n || ring[(n - 1) % 16] != h) ring[n++ % 16] = h;
+        }
+    }
     // The title screen's copy (and some cutscenes'): another shader doing the same job, the reconstruction's output
     // halved into the frame (on the scaled path, into a target of the scene size).
     if (h == 0xe98d22f95e30dbc6ull || h == 0x650fc359e3e3907bull) role = VK_TUP_COPY;
