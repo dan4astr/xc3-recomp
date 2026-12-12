@@ -284,6 +284,56 @@ static int32_t axis(int16_t v) {
     return a > -STICK_DEAD && a < STICK_DEAD ? 0 : a;
 }
 
+static void pad_opened(void);
+
+// The other gamepads, open as well, so a press on one makes it the gamepad in use. Steam gives a game a pad for the
+// Deck's own controls and one for each controller; with only the first open, a docked Deck's controller did nothing.
+#define OTHER_PADS 7
+static SDL_Gamepad *others[OTHER_PADS];
+static uint64_t next_others;
+
+static int pad_touched(SDL_Gamepad *g) {
+    for (int p = PAD_SOUTH; p < PAD_ZL; p++)
+        if (SDL_GetGamepadButton(g, pad_sdl[p])) return 1;
+    for (int a = SDL_GAMEPAD_AXIS_LEFTX; a <= SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; a++)
+        if (abs(SDL_GetGamepadAxis(g, (SDL_GamepadAxis)a)) > 16000) return 1;
+    return 0;
+}
+
+// Under sdl_lock, after SDL_UpdateGamepads: keeps the other gamepads open and takes one that is pressed while the one
+// in use is not.
+static void pads_follow(void) {
+    uint64_t now = plat_now_ns() / 1000000u;
+    if (now >= next_others) {
+        next_others = now + RESCAN_MS;
+        for (int i = 0; i < OTHER_PADS; i++)
+            if (others[i] && (others[i] == pad || !SDL_GamepadConnected(others[i]))) SDL_CloseGamepad(others[i]), others[i] = NULL;
+        int n = 0;
+        SDL_JoystickID *ids = SDL_GetGamepads(&n);
+        for (int k = 0; ids && k < n; k++) {
+            if (pad && SDL_GetGamepadID(pad) == ids[k]) continue;
+            int at = -1, known = 0;
+            for (int i = 0; i < OTHER_PADS; i++) {
+                if (!others[i]) at = at < 0 ? i : at;
+                else if (SDL_GetGamepadID(others[i]) == ids[k]) known = 1;
+            }
+            if (!known && at >= 0) others[at] = SDL_OpenGamepad(ids[k]);
+        }
+        SDL_free(ids);
+    }
+    if (pad && pad_touched(pad)) return;
+    for (int i = 0; i < OTHER_PADS; i++) {
+        if (!others[i] || !SDL_GamepadConnected(others[i]) || !pad_touched(others[i])) continue;
+        SDL_Gamepad *was = pad;
+        if (was) SDL_RumbleGamepad(was, 0, 0, 0);
+        pad = others[i], others[i] = was;
+        sensor_pad = 0, sensor_ok = 0;
+        rt_log("input: another gamepad is in use now");
+        pad_opened();
+        return;
+    }
+}
+
 // Open the first gamepad when none is open or the open one went away; logs once per change.
 static void scan_pads(void) {
     if (pad && SDL_GamepadConnected(pad)) return;
@@ -297,7 +347,11 @@ static void scan_pads(void) {
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     for (int i = 0; ids && i < n && !pad; i++) pad = SDL_OpenGamepad(ids[i]);
     SDL_free(ids);
-    if (!pad) return;
+    if (pad) pad_opened();
+}
+
+// Notes what the gamepad in use has and logs it.
+static void pad_opened(void) {
     pad_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
     pad_east_a = SDL_GetGamepadButtonLabel(pad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
     for (int i = 0; i < 4; i++) {
@@ -392,6 +446,7 @@ static void pad_sample(PadSnap *s) {
     memset(s, 0, sizeof *s);
     if ((!pad || !SDL_GamepadConnected(pad)) && plat_now_ns() / 1000000u >= next_scan) { next_scan = plat_now_ns() / 1000000u + RESCAN_MS; scan_pads(); }
     SDL_UpdateGamepads();
+    pads_follow();
     s->gen = pad_gen;
     if (!pad || !SDL_GamepadConnected(pad)) return;
     s->connected = 1;
