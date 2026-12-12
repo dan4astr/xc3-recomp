@@ -877,17 +877,19 @@ static void pin_subgroup32(VkPipelineShaderStageCreateInfo *st, VkPipelineShader
     st->pNext = rq;
 }
 
-// GLSL.std.450 FMax and FMin to NMax and NMin, in place (w is a copy of ours): with a NaN operand FMax and FMin are
-// undefined, and RADV (RX 9070 XT) returns the NaN, where Maxwell's FMNMX returns the other operand. XC3's fur and hair
+// GLSL.std.450 FMax, FMin and FClamp to NMax, NMin and NClamp, in place (w is a copy of ours): with a NaN operand the F
+// forms are undefined, and RADV (RX 9070 XT) returns the NaN, where Maxwell's FMNMX returns the other operand. XC3's fur and hair
 // take max(0, sqrt(x)) of a negative x, and the Nopon's fur drew wrong on Vulkan only (found in Ryujinx, which this
-// translator comes from). XC3_NMINMAX=0 keeps FMax and FMin. Returns how many were changed.
+// translator comes from). FClamp is Maxwell's .SAT, which makes 0 of a NaN: the footprints on sand and snow saturate
+// sqrt(1 - x*x - y*y) of a negative value wherever one of their projections misses, and on RADV the NaN went into the
+// G-buffer's normals, a dark square around each step (issues #39, #108). XC3_NMINMAX=0 keeps the F forms. Returns how many were changed.
 static int spirv_nminmax(uint32_t *w, uint64_t n) {
-    enum { OP_EXT_INST_IMPORT = 11, OP_EXT_INST = 12, F_MIN = 37, F_MAX = 40, N_MIN = 79, N_MAX = 80 };
+    enum { OP_EXT_INST_IMPORT = 11, OP_EXT_INST = 12, F_MIN = 37, F_MAX = 40, F_CLAMP = 43, N_MIN = 79, N_MAX = 80, N_CLAMP = 81 };
     static int off = -1;
     if (off < 0) {
         const char *e = getenv("XC3_NMINMAX");
         off = e && !strcmp(e, "0");
-        if (off) rt_log("vk_pipeline: XC3_NMINMAX=0: GLSL.std.450 FMax and FMin are kept");
+        if (off) rt_log("vk_pipeline: XC3_NMINMAX=0: GLSL.std.450 FMax, FMin and FClamp are kept");
     }
     if (off) return 0;
     uint32_t glsl = 0;
@@ -896,8 +898,9 @@ static int spirv_nminmax(uint32_t *w, uint64_t n) {
         uint32_t op = w[i] & 0xffff, l = w[i] >> 16;
         if (!l || i + l > n) break;
         if (op == OP_EXT_INST_IMPORT && l >= 3 && !strncmp((const char *)(w + i + 2), "GLSL.std.450", (l - 2) * 4)) glsl = w[i + 1];
-        else if (op == OP_EXT_INST && l >= 5 && glsl && w[i + 3] == glsl && (w[i + 4] == F_MAX || w[i + 4] == F_MIN)) {
-            w[i + 4] = w[i + 4] == F_MAX ? N_MAX : N_MIN;
+        else if (op == OP_EXT_INST && l >= 5 && glsl && w[i + 3] == glsl &&
+                 (w[i + 4] == F_MAX || w[i + 4] == F_MIN || w[i + 4] == F_CLAMP)) {
+            w[i + 4] = w[i + 4] == F_MAX ? N_MAX : w[i + 4] == F_MIN ? N_MIN : N_CLAMP;
             changed++;
         }
         i += l;
