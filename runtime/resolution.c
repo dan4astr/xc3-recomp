@@ -98,8 +98,9 @@ static void scene_scale(void) {
     // DLAA (vk_tup.c) wants the scene at the full game resolution, which only the scaled path gives: the game's own
     // path draws it at half the size and reconstructs it 2x2. So upscaler = dlaa switches the set on at factor 1.
     const char *up = cfg_value("XC3_UPSCALER");
-    if (up && !strcmp(up, "dlaa")) {
-        if (R.scale && R.scale < 100) rt_log("resolution: upscaler = dlaa draws the scene whole; render_scale %d %% left out", R.scale);
+    // native does the same on every GPU: the scene at the game resolution, FSR 3 at 1:1 only smooths it.
+    if (up && (!strcmp(up, "dlaa") || !strcmp(up, "native"))) {
+        if (R.scale && R.scale < 100) rt_log("resolution: upscaler = %s draws the scene whole; render_scale %d %% left out", up, R.scale);
         R.scale = 100;
     } else if (R.scale >= 100) {
         R.scale = 0;
@@ -112,6 +113,11 @@ static void scene_scale(void) {
     memcpy(page + 0x58, f, sizeof f);
     rt_patch_switch(set, R.scale > 0);
     if (R.scale) rt_log("resolution: 3D render scale %d %% (%ux%u)", R.scale, sw, sh);
+    // Says plainly when the picture is stretched after the game drew it: the window is not the game resolution.
+    unsigned ww, wh;
+    if (parse(cfg_value("XC3_WINDOW_SIZE"), &ww, &wh) && (ww != R.ow || wh != R.oh))
+        rt_log("resolution: the game draws %ux%u and the window is %ux%u, so the picture is scaled; set output_res = %ux%u for 1:1",
+               R.ow, R.oh, ww, wh, ww, wh);
 }
 
 int res_scene_on(void) { return R.scale > 0; }

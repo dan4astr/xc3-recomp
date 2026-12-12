@@ -1573,7 +1573,16 @@ static VkSampler make_sampler(VkCtx *c, const samp_par *d) {
     VkSamplerReductionModeCreateInfo rm = {.sType = VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO};
     const void **tail = &si.pNext;
     if (border) {
+        float q[4];
         const float *b = d->border;
+        // XC3_BORDER_QUANT=1, a test for issue 108: the border colour as an 8-bit texel holds it. A normal map's 0.5
+        // border unpacks to exactly zero, and normalising that gives NaN; no 8-bit texel can hold 0.5.
+        const char *bq = cfg_get("XC3_BORDER_QUANT");
+        if (bq && !strcmp(bq, "1")) {
+            for (int i = 0; i < 4; i++) q[i] = b[i] > 0 && b[i] < 1 ? floorf(b[i] * 255.0f + 0.5f) / 255.0f : b[i];
+            b = q;
+        }
+        rt_log("vk: sampler border %g %g %g %g", b[0], b[1], b[2], b[3]);
         if (b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0) si.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
         else if (b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 1) si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
         else if (b[0] == 1 && b[1] == 1 && b[2] == 1 && b[3] == 1) si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;

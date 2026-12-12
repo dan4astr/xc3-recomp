@@ -148,6 +148,8 @@
 # restart; without them they fall back to fsr3. python tools/fetch_upscalers.py <folder of xc3.exe> puts all the DLLs
 # there. With a temporal upscaler the window scales bilinearly. sharpness (0 = off, 100 = most) sets FSR 1's RCAS and
 # FSR 3's sharpening. Other changes while the game runs take effect at once.
+# native draws the scene at the full game resolution on any GPU and has FSR 3 only smooth it at 1:1 (needs a restart and
+# the FSR 3 files); with output_res equal to window_size nothing is scaled.
 # upscaler = fsr
 # sharpness = 80
 # The DLSS model: default (NVIDIA's per mode: K for dlaa, quality and balanced, M for performance, L for ultra

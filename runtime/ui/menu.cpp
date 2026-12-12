@@ -573,7 +573,7 @@ static const char *present_note(void) {
 // (resolution.c res_scene_whole); switched to while the game runs, DLAA would smooth the game's half-size scene.
 static const char *upscaler_note(void) {
     const char *u = cfg_value("XC3_UPSCALER");
-    int dlaa = !strcmp(u, "dlaa"), sl = dlaa || !strcmp(u, "dlss");
+    int dlaa = !strcmp(u, "dlaa") || !strcmp(u, "native"), sl = !strcmp(u, "dlaa") || !strcmp(u, "dlss");
     if ((sl && !vk_sl_ready()) || dlaa != res_scene_whole()) return menu_text(UI_MENU_AFTER_RESTART);
     return nullptr;
 }
@@ -595,8 +595,8 @@ static void tab_screen(float scale) {
     static const UiTextId dyn[] = {UI_MENU_OFF, UI_MENU_ON};
     opt_choice("XC3_DYNAMIC_RES", UI_MENU_DYNAMIC_RES, dyn, 2, UI_MENU_DYNAMIC_RES_DESC);
     static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_FSR3,
-                                  UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_DLAA};
-    opt_choice("XC3_UPSCALER", UI_MENU_UPSCALER, up, 5, UI_MENU_UPSCALER_DESC, upscaler_note());
+                                  UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_DLAA, UI_MENU_UPSCALER_NATIVE};
+    opt_choice("XC3_UPSCALER", UI_MENU_UPSCALER, up, 6, UI_MENU_UPSCALER_DESC, upscaler_note());
     static const UiTextId fg[] = {UI_MENU_FRAME_GEN_OFF, UI_MENU_FRAME_GEN_DLSS, UI_MENU_FRAME_GEN_FSR};
     opt_choice("XC3_FRAME_GEN", UI_MENU_FRAME_GEN, fg, 3, UI_MENU_FRAME_GEN_DESC);
     if (!strcmp(cfg_value("XC3_FRAME_GEN"), "dlss")) {   // vk_sl.cpp vk_sl_fg_present

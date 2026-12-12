@@ -49,6 +49,7 @@
 #define TEX2D_CAP (1u << 20)        // texels of a sampled 2D texture that is dumped
 
 int vk_dump_armed;
+static char go_path[440];   // XC3_DUMP=file: the dump starts once this file exists
 static uint64_t dump_frame, log_from;   // log_from: XC3_DUMP_LOG, first frame logged to passes.txt without images
 static char dir[400];
 static FILE *passes_f, *images_f;
@@ -630,11 +631,11 @@ static void describe_bindings(Str *b, const VkExec *ex, const VkPipeInfo *info) 
             } else if (vk_sampler_params(NVN_HANDLE_SAMP(h), &s)) {
                 static const char *minn[] = {"N", "L", "N_mipN", "L_mipN", "N_mipL", "L_mipL"};
                 int mf = s.minf;
-                sp(b, " | samp %d: mag %s min %s (vk min %s mip %s) wrap %s/%s/%s aniso %g lod %g..%g bias %g%s",
+                sp(b, " | samp %d: mag %s min %s (vk min %s mip %s) wrap %s/%s/%s aniso %g lod %g..%g bias %g border %g,%g,%g,%g%s",
                    NVN_HANDLE_SAMP(h), s.magf == 1 ? "L" : "N", mf < 6 ? minn[mf] : "?",
                    mf == 1 || mf == 3 || mf == 5 ? "L" : "N", mf <= 1 ? "none" : mf >= 4 ? "L" : "N",
                    wrap_name(s.ws), wrap_name(s.wt), wrap_name(s.wr), s.aniso, s.lod_min, s.lod_max, s.lod_bias,
-                   s.cmp_mode ? " compare" : "");
+                   s.border[0], s.border[1], s.border[2], s.border[3], s.cmp_mode ? " compare" : "");
             } else {
                 sp(b, " | samp %d empty (default sampler)", NVN_HANDLE_SAMP(h));
             }
@@ -904,7 +905,8 @@ static void make_dirs(char *path) { plat_file_mkdir_p(path); }
 
 void vk_dump_init(void) {
     const char *e = cfg_get("XC3_DUMP");
-    if (e && !strcmp(e, "tour")) dump_frame = UINT64_MAX;   // armed by vk_dump_tour_shot
+    if (e && !strcmp(e, "file")) dump_frame = UINT64_MAX;
+    else if (e && !strcmp(e, "tour")) dump_frame = UINT64_MAX;   // armed by vk_dump_tour_shot
     else if (!e || !*e || !(dump_frame = strtoull(e, NULL, 10))) return;
     const char *lf = cfg_get("XC3_DUMP_LOG");
     if (lf && *lf) log_from = strtoull(lf, NULL, 10);
@@ -923,6 +925,7 @@ void vk_dump_init(void) {
     const char *d = cfg_get("XC3_DUMP_DIR");
     snprintf(dir, sizeof dir, "%s", d && *d ? d : "dump");
     make_dirs(dir);
+    if (!strcmp(e, "file")) snprintf(go_path, sizeof go_path, "%s/go", dir);
     char path[600];
     snprintf(path, sizeof path, "%s/passes.txt", dir);
     passes_f = fopen(path, "w");
@@ -956,6 +959,15 @@ void vk_dump_tour_shot(void) {
 }
 
 void vk_dump_present(uint64_t frame) {
+    if (go_path[0] && frame % 15 == 0) {   // XC3_DUMP=file: looked for twice a second at 30 fps
+        FILE *g = fopen(go_path, "r");
+        if (g) {
+            fclose(g);
+            go_path[0] = 0;
+            __atomic_store_n(&dump_frame, frame + 2, __ATOMIC_RELAXED);
+            rt_log("vk_dump: %s/go arms frame %llu", dir, (unsigned long long)frame + 2);
+        }
+    }
     if (frame != dump_frame) return;
     plat_mutex_lock(&rec_lock);
     finished = 1;

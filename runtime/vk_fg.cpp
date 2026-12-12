@@ -121,7 +121,7 @@ int vk_fg_mode(void) {
         F.mode = !strcmp(v, "dlss") ? VK_FG_DLSS : !strcmp(v, "fsr") ? VK_FG_FSR : VK_FG_OFF;
         if (F.mode != VK_FG_OFF) {
             const char *u = cfg_value("XC3_UPSCALER");
-            int temporal = !strcmp(u, "fsr3") || !strcmp(u, "dlss") || !strcmp(u, "dlaa");
+            int temporal = !strcmp(u, "fsr3") || !strcmp(u, "dlss") || !strcmp(u, "dlaa") || !strcmp(u, "native");
             rt_log("frame generation: %s%s", F.mode == VK_FG_DLSS ? "NVIDIA DLSS Frame Generation" : "AMD FSR 3",
                    temporal ? "" : " asked for, but the upscaler is not temporal (fsr3, dlss or dlaa): no inputs, off");
         }

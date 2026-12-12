@@ -79,7 +79,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                               "only smooths it.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3 (temporal)", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
-    [UI_MENU_UPSCALER_DLAA] = "NVIDIA DLAA",
+    [UI_MENU_UPSCALER_DLAA] = "NVIDIA DLAA", [UI_MENU_UPSCALER_NATIVE] = "Native 1:1 (FSR 3 AA)",
     [UI_MENU_FRAME_GEN] = "Frame generation",
     [UI_MENU_FRAME_GEN_DESC] = "Shows a generated frame between every two the game draws, for twice the frames on "
                                "screen; the frame rate limit then counts the shown frames, so 120 draws 60. It works "
@@ -383,7 +383,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                               "só a suaviza.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3 (temporal)", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
-    [UI_MENU_UPSCALER_DLAA] = "NVIDIA DLAA",
+    [UI_MENU_UPSCALER_DLAA] = "NVIDIA DLAA", [UI_MENU_UPSCALER_NATIVE] = "Native 1:1 (FSR 3 AA)",
     [UI_MENU_FRAME_GEN] = "Geração de quadros",
     [UI_MENU_FRAME_GEN_DESC] = "Mostra um quadro gerado entre cada dois que o jogo desenha, dobrando os quadros na tela; "
                                "o limite de quadros passa a contar os quadros mostrados, então 120 desenha 60. Usa a "
@@ -713,7 +713,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                               "сглаживает её.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3 (временной)", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
-    [UI_MENU_UPSCALER_DLAA] = "NVIDIA DLAA",
+    [UI_MENU_UPSCALER_DLAA] = "NVIDIA DLAA", [UI_MENU_UPSCALER_NATIVE] = "Native 1:1 (FSR 3 AA)",
     [UI_MENU_FRAME_GEN] = "Генерация кадров",
     [UI_MENU_FRAME_GEN_DESC] = "Показывает сгенерированный кадр между каждыми двумя нарисованными, вдвое больше кадров "
                                "на экране; ограничение частоты кадров тогда считает показанные кадры, так что 120 рисует "

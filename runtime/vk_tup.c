@@ -73,6 +73,11 @@ static const uint64_t ROLE_HASH_INTEL[VK_TUP_ROLES] = {0, 0x0bc2be246e4f3612ull,
                                                        0x7e96ae8e4198260eull, 0xf31f2f13732e0df3ull, 0x64db55ab66819f7eull,
                                                        0xde3f095d826afe46ull};
 
+// RADV (Steam Deck, Mesa 26.2, gather_bias=8): the same draws 1 to 4; draw 5 and the copy match the first table.
+static const uint64_t ROLE_HASH_RADV[VK_TUP_ROLES] = {0, 0xd98b31593b0eedbbull, 0xe678f501d0ad2b98ull,
+                                                      0xa03582083a014747ull, 0xea16faa2707721feull, 0x9a7f297f8b22180bull,
+                                                      0xde3f095d826afe46ull};
+
 typedef struct {
     VkImage image;
     VmaAllocation alloc;
@@ -123,7 +128,7 @@ int vk_tup_mode(void) {
     const char *u = cfg_value("XC3_UPSCALER");
     int dlss = !strcmp(u, "dlss"), dlaa = !strcmp(u, "dlaa");
     if ((dlss || dlaa) && vk_sl_ready()) return dlaa ? VK_TUP_DLAA : VK_TUP_DLSS;
-    return dlss || dlaa || !strcmp(u, "fsr3") ? VK_TUP_FSR3 : VK_TUP_OFF;
+    return dlss || dlaa || !strcmp(u, "fsr3") || !strcmp(u, "native") ? VK_TUP_FSR3 : VK_TUP_OFF;
 }
 
 static const char *mode_name(int m) { return m == VK_TUP_DLSS ? "DLSS" : m == VK_TUP_DLAA ? "DLAA" : "FSR 3"; }
@@ -141,7 +146,7 @@ int vk_tup_role(const GfxShader *fs) {
     uint64_t h = gfx_shader_spirv_fnv(fs);
     int role = VK_TUP_NONE;
     for (int r = 1; r < VK_TUP_ROLES; r++)
-        if (h == ROLE_HASH[r] || h == ROLE_HASH_INTEL[r]) role = r;
+        if (h == ROLE_HASH[r] || h == ROLE_HASH_INTEL[r] || h == ROLE_HASH_RADV[r]) role = r;
     // The title screen's copy (and some cutscenes'): another shader doing the same job, the reconstruction's output
     // halved into the frame (on the scaled path, into a target of the scene size).
     if (h == 0xe98d22f95e30dbc6ull || h == 0x650fc359e3e3907bull) role = VK_TUP_COPY;
@@ -342,6 +347,36 @@ static int ensure_images(VkCtx *c, uint32_t rw, uint32_t rh, uint32_t ow, uint32
     return 1;
 }
 
+#ifndef _WIN32
+// FidelityFX SDK 2.x holds FSR 2.3, 3.1 and 4.1 in one library and takes the first its list offers for the GPU. This
+// pins the newest 3.1: the id for ffxOverrideVersion, 0 when the list has none (the SDK's own choice then).
+struct ffxVkDeviceContext2 {   // VkDeviceContext of SDK 2.x ffx_api_vk.h
+    VkDevice vkDevice;
+    VkPhysicalDevice vkPhysicalDevice;
+    PFN_vkGetDeviceProcAddr vkDeviceProcAddr;
+};
+static uint64_t fsr31_id(VkCtx *c) {
+    struct ffxVkDeviceContext2 dev = {c->device, c->phys, ffx_proc};
+    uint64_t ids[32] = {0}, n = 32, pick = 0;
+    const char *names[32] = {0};
+    struct ffxQueryDescGetVersions q = {.header = {.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS},
+                                        .createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, .device = &dev,
+                                        .outputCount = &n, .versionIds = ids, .versionNames = names};
+    ffxReturnCode_t rc = T.query(NULL, &q.header);
+    if (rc != FFX_API_RETURN_OK) {
+        rt_log("vk: FSR 3: the version list failed (%u); the library picks the version", rc);
+        return 0;
+    }
+    int best = -1;
+    for (uint64_t i = 0; i < n && i < 32; i++) {
+        rt_log("vk: FSR 3: the library offers FSR %s", names[i] ? names[i] : "?");
+        int patch = names[i] && !strncmp(names[i], "3.1.", 4) ? atoi(names[i] + 4) : -1;
+        if (patch > best) best = patch, pick = ids[i];
+    }
+    return pick;
+}
+#endif
+
 static int ensure_ffx(VkCtx *c) {
     if (T.ctx && T.crw == T.rw && T.crh == T.rh && T.cow == T.ow && T.coh == T.oh) return 1;
     if (!load_ffx()) return 0;
@@ -361,7 +396,16 @@ static int ensure_ffx(VkCtx *c) {
     if (rc != FFX_API_RETURN_OK) {
         // FidelityFX SDK 2.x (libffx_vk_linux.so + amd_fidelityfx_upscaler_vk.dll) uses 0x01000003u for BACKEND_VK.
         be.header.type = 0x01000003u;
+#ifndef _WIN32
+        struct ffxOverrideVersion ov = {.header = {.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION}};
+        if ((ov.versionId = fsr31_id(c))) be.header.pNext = &ov.header;
+#endif
         rc = T.create(&T.ctx, &cd.header, NULL);
+#ifndef _WIN32
+        struct ffxQueryGetProviderVersion pv = {.header = {.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION}};
+        if (rc == FFX_API_RETURN_OK && T.query(&T.ctx, &pv.header) == FFX_API_RETURN_OK && pv.versionName)
+            rt_log("vk: FSR 3: running FSR %s", pv.versionName);
+#endif
     }
     if (rc != FFX_API_RETURN_OK) {
         rt_log("vk: FSR 3: ffxCreateContext failed (%u)", rc);
