@@ -132,7 +132,7 @@
 # output_res = 1920x1080
 # 3D render scale: the scene's size relative to the game resolution: game (the game's own: half the game resolution,
 # rebuilt to the full size by its 2x2 temporal reconstruction or by a temporal upscaler) or a fixed percentage from
-# 25 to 99; 100 or more is the same as game. With a temporal upscaler the DLSS modes are 67 (quality), 58 (balanced),
+# 25 to 100, where 100 draws the whole scene with any upscaler or none. With a temporal upscaler the DLSS modes are 67 (quality), 58 (balanced),
 # 50 (performance) and 33 (ultra performance); the menu names them. The interface stays at the game resolution. For supersampling, set output_res above window_size. Read at
 # start.
 # render_scale = game

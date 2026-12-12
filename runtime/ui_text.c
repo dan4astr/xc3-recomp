@@ -60,10 +60,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "more video memory and GPU time.",
     [UI_MENU_RENDER_SCALE] = "3D render scale",
     [UI_MENU_RENDER_SCALE_DESC] = "Size of the 3D scene relative to the game resolution; the game scales it up to "
-                                  "that size and draws the interface at full size. Game draws the whole scene. "
+                                  "that size and draws the interface at full size. 100 % draws the whole scene. "
                                   "For supersampling, set the game resolution above the window's. Takes effect after "
                                   "a restart.",
-    [UI_MENU_RENDER_SCALE_GAME] = "Game (whole)",
+    [UI_MENU_RENDER_SCALE_GAME] = "Game (half, 50 %)",
     [UI_MENU_RENDER_SCALE_MODE] = "%s (%d %%)",
     [UI_MENU_MODE_ULTRA_PERF] = "Ultra performance",
     [UI_MENU_MODE_PERF] = "Performance",
@@ -365,9 +365,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                 "precisa de mais memória de vídeo e mais tempo de GPU.",
     [UI_MENU_RENDER_SCALE] = "Escala da renderização 3D",
     [UI_MENU_RENDER_SCALE_DESC] = "Tamanho da cena 3D em relação à resolução do jogo; o jogo a amplia até esse tamanho e "
-                                  "desenha a interface no tamanho cheio. Jogo desenha a cena inteira. Para "
+                                  "desenha a interface no tamanho cheio. 100 % desenha a cena inteira. Para "
                                   "supersampling, use uma resolução do jogo maior que a da janela. Vale ao reiniciar.",
-    [UI_MENU_RENDER_SCALE_GAME] = "Jogo (inteira)",
+    [UI_MENU_RENDER_SCALE_GAME] = "Jogo (metade, 50 %)",
     [UI_MENU_RENDER_SCALE_MODE] = "%s (%d %%)",
     [UI_MENU_MODE_ULTRA_PERF] = "Ultradesempenho",
     [UI_MENU_MODE_PERF] = "Desempenho",
@@ -694,10 +694,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "видеопамяти и времени GPU.",
     [UI_MENU_RENDER_SCALE] = "Масштаб 3D-отрисовки",
     [UI_MENU_RENDER_SCALE_DESC] = "Размер 3D-сцены относительно разрешения игры; игра растягивает её до этого размера, "
-                                  "а интерфейс рисует в полном. «Как в игре» рисует сцену целиком. "
+                                  "а интерфейс рисует в полном. 100 % рисует сцену целиком. "
                                   "Для суперсэмплинга задайте разрешение игры выше разрешения окна. Применяется после "
                                   "перезапуска.",
-    [UI_MENU_RENDER_SCALE_GAME] = "Как в игре (целиком)",
+    [UI_MENU_RENDER_SCALE_GAME] = "Как в игре (половина, 50 %)",
     [UI_MENU_RENDER_SCALE_MODE] = "%s (%d %%)",
     [UI_MENU_MODE_ULTRA_PERF] = "Макс. производительность",
     [UI_MENU_MODE_PERF] = "Производительность",

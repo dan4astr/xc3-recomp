@@ -574,7 +574,8 @@ static const char *present_note(void) {
 static const char *upscaler_note(void) {
     const char *u = cfg_value("XC3_UPSCALER");
     int dlaa = !strcmp(u, "dlaa") || !strcmp(u, "native"), sl = !strcmp(u, "dlaa") || !strcmp(u, "dlss");
-    if ((sl && !vk_sl_ready()) || dlaa != res_scene_whole()) return menu_text(UI_MENU_AFTER_RESTART);
+    if ((sl && !vk_sl_ready()) || (dlaa && !res_scene_whole()) ||
+        (!dlaa && res_scene_whole() && atoi(cfg_value("XC3_RENDER_SCALE")) < 100)) return menu_text(UI_MENU_AFTER_RESTART);
     return nullptr;
 }
 

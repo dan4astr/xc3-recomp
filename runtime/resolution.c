@@ -19,8 +19,8 @@
 // XC3_RENDER_SCALE sets the share of the game resolution the 3D scene draws in. The game has a scaled-scene path that
 // play never uses: the patch set "scene" (recomp/patches-upd.txt) turns it on with both factors from the patch page's
 // +0x58 and +0x5c, and the game draws the scene in that part of its full-size targets. The scale is fixed, from 25 to
-// 99 %; 100 or more, or "game", leaves the set off and the scene whole. Supersampling is a game resolution above the
-// window's.
+// 100 %, and 100 draws the scene whole with any upscaler or none. "game" leaves the set off: the game's own path, the
+// scene at half the size and a 2x2 temporal reconstruction. Supersampling is a game resolution above the window's.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,7 +86,7 @@ static void scene_dims(unsigned ow, unsigned oh, int scale, unsigned *sw, unsign
     *sw = w, *sh = h;
 }
 
-// Switches the scaled scene on for an XC3_RENDER_SCALE below 100; otherwise the game draws it whole.
+// Switches the scaled scene on for an XC3_RENDER_SCALE in percent; "game" keeps the game's own half-size scene.
 static void scene_scale(void) {
     int set = rt_patch_set("scene");
     uint8_t *page = rt_patch_page();
@@ -102,8 +102,6 @@ static void scene_scale(void) {
     if (up && (!strcmp(up, "dlaa") || !strcmp(up, "native"))) {
         if (R.scale && R.scale < 100) rt_log("resolution: upscaler = %s draws the scene whole; render_scale %d %% left out", up, R.scale);
         R.scale = 100;
-    } else if (R.scale >= 100) {
-        R.scale = 0;
     }
     unsigned sw, sh;
     scene_dims(R.ow, R.oh, R.scale, &sw, &sh);
@@ -113,6 +111,7 @@ static void scene_scale(void) {
     memcpy(page + 0x58, f, sizeof f);
     rt_patch_switch(set, R.scale > 0);
     if (R.scale) rt_log("resolution: 3D render scale %d %% (%ux%u)", R.scale, sw, sh);
+    else rt_log("resolution: the game's own 3D scene, half the game resolution per side, rebuilt to %ux%u", R.ow, R.oh);
     // Says plainly when the picture is stretched after the game drew it: the window is not the game resolution.
     unsigned ww, wh;
     if (parse(cfg_value("XC3_WINDOW_SIZE"), &ww, &wh) && (ww != R.ow || wh != R.oh))
@@ -122,7 +121,7 @@ static void scene_scale(void) {
 
 int res_scene_on(void) { return R.scale > 0; }
 
-// The scene draws at the full game resolution: upscaler = dlaa when the game started. A switch to dlaa while the game
+// The scene draws at the full game resolution: render_scale = 100, or upscaler = dlaa or native, when the game started. A switch to dlaa while the game
 // runs cannot give it: the factors scale the scene from its current size (the game's own half), not the frame's.
 int res_scene_whole(void) { return R.scale >= 100; }
 
