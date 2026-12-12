@@ -54,6 +54,7 @@ typedef struct {
     VkShaderStageFlags sg_pin_stages;  // 0: no pin, stages run at the device's subgroupSize
     int gpl;                           // VK_EXT_graphics_pipeline_library enabled with fast linking (XC3_GPL=0: off)
     int amd;                           // an AMD GPU (vendor 0x1002), any driver
+    int radv_deck;                     // RADV on the Steam Deck's GPU (VANGOGH)
     int amd_sc;                        // AMD's Windows driver branch for RDNA 1 and 2 ("AMD proprietary shader compiler")
     int nvidia;                        // an NVIDIA GPU (vendor 0x10de), any driver
 } VkCaps;
@@ -120,12 +121,15 @@ typedef struct {
     int own_out;                       // 1: the result stays in an image of ours of out's size (vk_tup_result)
     VkTupImage game_out;               // own_out: the reconstruction's target at its own size, GENERAL; the result is
                                        // scaled into it too, for the game's passes that read it
+    int lazy_game_out;                 // 1: not now; the caller fills it before a read (vk_tup_fill)
     float jitter[2];                   // camera jitter in render pixels, x right and y down
     float near_z, fov_y;               // 0: defaults
     uint32_t rw, rh;                   // the part of color, depth and motion the scene drew (the game's dynamic
                                        // resolution draws less than the targets hold); 0: all of it
 } VkTupFrame;
 int vk_tup_mode(void);                           // XC3_UPSCALER as a VK_TUP_* mode
+void vk_exec_pt_span(VkCommandBuffer cb, uint32_t kind, int end);   // XC3_GPU_PASSES: times other work
+void vk_tup_fill(VkCommandBuffer cb, const VkTupImage *g);   // the result into the reconstruction's target g
 int vk_tup_role(const GfxShader *fs);            // VK_TUP_FIRST..LAST for the game's reconstruction draws
 int vk_tup_record(VkCommandBuffer cb, const VkTupFrame *f);   // outside a pass; 0 = nothing recorded
 int vk_tup_result(VkTupImage *o);                // the image vk_tup_record wrote for own_out
@@ -344,6 +348,7 @@ typedef struct {
     uint8_t block_views;           // BC image that renders through uncompressed views of its blocks (BLOCK_TEXEL_VIEW_
                                    // COMPATIBLE + EXTENDED_USAGE: only those views may use COLOR_ATTACHMENT)
     uint8_t swz[4];               // NVN texture swizzle selectors (nvnTextureBuilderSetSwizzle); a view swizzle replaces them
+    uint8_t own_format;            // created without MUTABLE_FORMAT (XC3_RT_DCC): views in its own format only
     uint8_t fb_usage;              // created with ATTACHMENT_FEEDBACK_LOOP usage (VK_FEEDBACK_LAYOUT, attachable images)
     uint8_t fb_learned;            // a draw sampled it while it was a written attachment of the open pass: its passes
                                    // attach it in ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT (vk_exec.c vk_exec_pass_begin)

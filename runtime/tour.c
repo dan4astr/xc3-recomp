@@ -125,7 +125,12 @@ static void tour_tick(Cpu *c) {
     } else if (phase == 2) {
         const uint8_t *st = world_state(c, self);
         int busy = world_busy(st);
+        static uint64_t s0, sf;   // the last 5 s of the wait: the camera stands still
+        if (!s0 && !busy && now - t0 + 5000000000ull >= wait_ns) s0 = now, sf = frame;
         if (now - t0 < wait_ns || (busy && now - t0 < LOAD_MAX_NS)) return;
+        if (s0 && now - s0 > 2000000000ull)
+            rt_log("tour: line %u, jump %u: %.1f fps standing", idx, ids[idx], (double)(frame - sf) * 1e9 / (double)(now - s0));
+        s0 = 0;
         if (busy) state_log("still busy after 3 minutes", st);
         rt_log("tour: line %u, loaded after %llu s%s", idx, (unsigned long long)((now - t0) / 1000000000ull),
                busy ? " (still busy at the limit)" : "");

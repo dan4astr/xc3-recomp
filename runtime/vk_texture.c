@@ -366,6 +366,16 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
     int fb_usage = c->feedback == VK_FEEDBACK_LAYOUT && !block_views &&
                    (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
     if (fb_usage) ci.usage = usage |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+    // Render targets without MUTABLE_FORMAT: before GFX11, RADV gives a MUTABLE_FORMAT colour image no delta colour
+    // compression (DCC) unless every view format is listed and of one kind. Views in the image's own format need no flag.
+    static int rt_dcc = -1;
+    if (rt_dcc < 0) rt_dcc = rt_knob("RT_DCC", vk_caps.radv_deck ? "1" : "0"), rt_log("vk: render targets without MUTABLE_FORMAT: %d (XC3_RT_DCC)", rt_dcc);
+    int big_rt = !ds && (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && type == VK_IMAGE_TYPE_2D && samples == 1 && !block_views &&
+                 (uint64_t)w * h > 512 * 512;
+    // Not the G-buffer normals (RGB10A2) and the R32UI target: shaders load them through views of another format.
+    int own_format = 0;
+    if (big_rt && rt_dcc && ci.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 && ci.format != VK_FORMAT_R32_UINT)
+        ci.flags = flags &= ~(VkImageCreateFlags)VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, own_format = 1;
     Tex *e = calloc(1, sizeof *e);
     if (!e) rt_fatal("vk: out of memory for a texture");
     e->key = *k;
@@ -391,6 +401,15 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
             return NULL;
         }
     }
+    if (big_rt) {
+        static volatile int32_t n_big;
+        VkMemoryRequirements rq;
+        vkGetImageMemoryRequirements(c->device, img, &rq);
+        if (__atomic_fetch_add(&n_big, 1, __ATOMIC_RELAXED) < 400)
+            rt_log("vk: target image %p %#llx %ux%u levels %u layers %u fmt %d usage %#x flags %#x nvnflags %#x size %#llx guest %#llx %s",
+                   (void *)img, (unsigned long long)k->addr, w, h, levels, layers, (int)f.vk, (unsigned)usage, (unsigned)flags,
+                   (unsigned)d->flags, (unsigned long long)rq.size, (unsigned long long)L.size, e->bound_to ? "pool" : "own");
+    }
     VkTexImage *p = &e->pub;
     p->image = img;
     p->format = f.vk;
@@ -415,6 +434,7 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
     p->bound = e->bound_to != NULL;
     p->block_views = (uint8_t)block_views;
     p->fb_usage = (uint8_t)fb_usage;
+    p->own_format = (uint8_t)own_format;
 
     if (!defer_init) {
         init_image(e, vk_upload_begin());

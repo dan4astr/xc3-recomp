@@ -518,6 +518,10 @@ static void game_out_fill(VkCtx *c, VkCommandBuffer cb, const VkTupImage *g, uin
     barrier(cb, T.out.image, VK_IMAGE_ASPECT_COLOR_BIT, G, G, XF, VK_ACCESS_2_TRANSFER_READ_BIT, ALL, VK_ACCESS_2_MEMORY_READ_BIT);
 }
 
+void vk_tup_fill(VkCommandBuffer cb, const VkTupImage *g) {
+    if (T.out.image) game_out_fill(vk_ctx(), cb, g, T.ow, T.oh);
+}
+
 int vk_tup_record(VkCommandBuffer cb, const VkTupFrame *f) {
     VkCtx *c = vk_ctx();
     if (!T.tried) init(c);
@@ -549,6 +553,7 @@ int vk_tup_record(VkCommandBuffer cb, const VkTupFrame *f) {
     const VkPipelineStageFlags2 ALL = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                 XF = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
     const VkImageLayout G = VK_IMAGE_LAYOUT_GENERAL;
+    vk_exec_pt_span(cb, 1, 0);
     // the game's writes to the inputs become visible to the input pass; the previous frame's use of our images ends
     barrier(cb, f->color.image, VK_IMAGE_ASPECT_COLOR_BIT, G, G, ALL, VK_ACCESS_2_MEMORY_WRITE_BIT, CS,
             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -620,8 +625,11 @@ int vk_tup_record(VkCommandBuffer cb, const VkTupFrame *f) {
         barrier(cb, T.out.image, VK_IMAGE_ASPECT_COLOR_BIT, G, G, XF, VK_ACCESS_2_TRANSFER_WRITE_BIT, CS,
                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     } else if (mode == VK_TUP_FSR3) {
+        vk_exec_pt_span(cb, 1, 1);
+        vk_exec_pt_span(cb, 2, 0);
         rec_drain();   // the input pass is in the command buffer before the DLL records into it
         rc = T.dispatch(&T.ctx, &d.header);
+        vk_exec_pt_span(cb, 2, 1);
         if (rc != FFX_API_RETURN_OK) {
             static int logged;
             if (!logged++) rt_log("vk: FSR 3: ffxDispatch failed (%u)", rc);
@@ -652,7 +660,9 @@ int vk_tup_record(VkCommandBuffer cb, const VkTupFrame *f) {
     if (f->own_out) {   // the caller brings T.out into the frame (vk_tup_result)
         barrier(cb, T.out.image, VK_IMAGE_ASPECT_COLOR_BIT, G, G, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, ALL,
                 VK_ACCESS_2_MEMORY_READ_BIT);
-        game_out_fill(c, cb, &f->game_out, ow, oh);
+        vk_exec_pt_span(cb, 3, 0);
+        if (!f->lazy_game_out) game_out_fill(c, cb, &f->game_out, ow, oh);
+        vk_exec_pt_span(cb, 3, 1);
     } else {
         barrier(cb, T.out.image, VK_IMAGE_ASPECT_COLOR_BIT, G, G, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, XF,
                 VK_ACCESS_2_TRANSFER_READ_BIT);

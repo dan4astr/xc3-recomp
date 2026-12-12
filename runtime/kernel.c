@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "cpu_wait.h"
 #include "host.h"
 #include "kernel.h"
 #include "platform/platform.h"
@@ -924,7 +925,14 @@ static void core_take(RtThread *t) {
     if (g_ap_int && t->target && t->cur_core < 0) {   // most waits end within microseconds: spin before interrupting
         uint64_t end = kern_now_ns() + AP_FIRST_NS;
         unlock();
-        while (__atomic_load_n(&t->cur_core, __ATOMIC_RELAXED) < 0 && kern_now_ns() < end) plat_pause();
+        for (int i = 0; __atomic_load_n(&t->cur_core, __ATOMIC_RELAXED) < 0 && kern_now_ns() < end; i++) {
+            if (i < 32 || !cpu_has_mwaitx()) {
+                plat_pause();
+                continue;
+            }
+            cpu_monitorx(&t->cur_core);   // halt the host core until the grant writes cur_core, 20 us at most
+            if (__atomic_load_n(&t->cur_core, __ATOMIC_RELAXED) < 0) cpu_mwaitx(50000);
+        }
         lock();
         if (t->cur_core >= 0) g_ap_spin_ok++;
     }

@@ -563,6 +563,8 @@ static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, 
     if (!view_of.klen) nvn_hm_init(&view_of, sizeof(ViewKey)), nvn_hm_init(&views_by_image, sizeof(VkImage));
     VkImageView found = (VkImageView)nvn_hm_get(&view_of, &k);
     if (found) return found;
+    if (img->own_format && fmt != img->format)
+        rt_log("vk: XC3_RT_DCC: a view of format %d of a compressed %ux%u target of format %d", (int)fmt, img->width, img->height, (int)img->format);
     VkImageViewCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img->image, .viewType = vt,
                                 .format = fmt,
                                 .components = {swz_of(sw[0]), swz_of(sw[1]), swz_of(sw[2]), swz_of(sw[3])},
@@ -597,6 +599,9 @@ VkImageView vk_exec_target_view(const VkTexImage *img, VkFormat format, VkImageV
     if (!view) {
         VkImageViewCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img->image,
                                     .viewType = type, .format = format, .subresourceRange = {aspect, level, 1, base, layers}};
+        if (format != img->format && !blocks)
+            rt_log("vk: target view format %d of image %p fmt %d %ux%u", (int)format, (void *)img->image, (int)img->format,
+                   img->width, img->height);
         VkImageViewUsageCreateInfo use = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
                                           .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
         if (blocks) ci.pNext = &use;   // not the BC image's sampling and transfer usages
@@ -1103,6 +1108,22 @@ static SubRange sampled_sub(uint64_t h) {   // texture lock held
     return img ? sub_of(img, &v, hv) : (SubRange){0};
 }
 
+// The reconstruction's target while the upscaler's result is not in it yet (tup_draw). On the scaled path that target is
+// twice the scene (3840x2160 at a full 1080p) and in most frames only the game's copy reads it, which tup_draw replaces,
+// so it is filled before the first other read of it. XC3_TUP_LAZY=0: every frame, as before.
+static VkTupImage late;
+static int late_hit;
+
+int vk_exec_tup_late(VkExec *ex, VkImage img) {   // outside a pass: fills it before img is read
+    if (!late.image || img != late.image) return 0;
+    vk_tup_fill(ex->cb, &late);
+    ex->recorded++;
+    late.image = VK_NULL_HANDLE;
+    static unsigned n;
+    if (!n++ || n % 600 == 0) rt_log("vk: temporal upscale: a pass read the reconstruction's target (%u frames so far)", n);
+    return 1;
+}
+
 // Attachments of the open pass the fragment shader fs samples; kept while the shader, the texture bindings and the
 // pass stay the same.
 static uint32_t feedback_scan(VkExec *ex, const GfxShader *fs) {
@@ -1125,12 +1146,14 @@ static uint32_t feedback_scan(VkExec *ex, const GfxShader *fs) {
                         rt_fatal("vk_exec: feedback memo of handle %#llx differs from a lookup", (unsigned long long)h);
                 }
                 m |= attached_as(ex, &f->r);
+                if (late.image && f->r.image == late.image) late_hit = 1;
                 continue;
             }
             uint64_t tok = token_of(h);   // before the lookup
             if (!locked) vk_texture_lock(), locked = 1;
             SubRange sr = sampled_sub(h);
             m |= attached_as(ex, &sr);
+            if (late.image && sr.image == late.image) late_hit = 1;
             if (tok) *f = (typeof(*f)){.h = h, .tok = tok, .gen = gen, .r = sr};
             else f->h = 0;
         }
@@ -1304,13 +1327,24 @@ static uint32_t feedback_prepare(VkExec *ex, const GfxShader *fs) {
         vk_exec_frame.fb_restarts++;
     }
     uint32_t m = feedback_scan(ex, fs);
+    if (late.image && (late_hit || ex->color[0].image == late.image)) {
+        vk_exec_pass_end(ex);
+        vk_exec_tup_late(ex, late.image);
+        ex->dirty |= VK_EXEC_DIRTY_VIEWPORT | VK_EXEC_DIRTY_SCISSOR;
+        vk_exec_pass_begin(ex);
+        m = feedback_scan(ex, fs);
+    }
+    late_hit = 0;
     uint32_t d = m & ex->fb_dirty;
     if (d) vk_exec_frame.fb_draws++;
     if (d & ~(mode == VK_FEEDBACK_LAYOUT ? ex->fbl_mask : 0)) {
         if (mode == VK_FEEDBACK_LAYOUT)
             for (uint32_t i = 0; i < 9; i++) {
                 const VkExecTarget *t = i < 8 ? &ex->color[i] : &ex->depth;
-                if ((d >> i & 1) && t->img && t->img->fb_usage) ((VkTexImage *)t->img)->fb_learned = 1;
+                if ((d >> i & 1) && t->img && t->img->fb_usage) {
+                    ((VkTexImage *)t->img)->fb_learned = 1;
+                    rt_log("vk: feedback target learned: slot %u fmt %d %ux%u", i, (int)t->img->format, t->img->width, t->img->height);
+                }
             }
         vk_exec_pass_end(ex);
         vk_exec_pass_begin(ex);   // learned targets now in the feedback layout; the full barrier cleared fb_dirty
@@ -2026,21 +2060,27 @@ static void log_repacks(const VkExec *ex, const VkPipeState *s) {
     for (int b = 0; b < 16; b++) {
         uint32_t st = ex->pipe.vstream[b].stride;
         if (s->vstream[b].stride == st) continue;
-        char line[256];
-        int at = snprintf(line, sizeof line, "stride %u->%u div %u:", st, s->vstream[b].stride, s->vstream[b].divisor);
         uint64_t h = st * 0x9e3779b97f4a7c15ull;
         for (int l = 0; l < 16; l++) {
             va_st va, raw;
             memcpy(&va, &s->vattr[l], sizeof va), memcpy(&raw, &ex->pipe.vattr[l], sizeof raw);
             if (!va.fmt || va.stream != (uint32_t)b) continue;
             h = (h ^ (raw.fmt << 20 | raw.offset)) * 0x100000001b3ull;
-            if (at < (int)sizeof line - 24)
-                at += snprintf(line + at, sizeof line - at, " %d:fmt%#x+%u", l, (unsigned)raw.fmt, (unsigned)raw.offset);
         }
         int known = 0;
         for (int i = 0; i < nseen; i++) known |= seen[i] == h;
         if (known || nseen >= 24) continue;
         seen[nseen++] = h;
+        // The text only for a layout that is logged: this runs at every draw with a repacked stream.
+        char line[256];
+        int at = snprintf(line, sizeof line, "stride %u->%u div %u:", st, s->vstream[b].stride, s->vstream[b].divisor);
+        for (int l = 0; l < 16; l++) {
+            va_st va, raw;
+            memcpy(&va, &s->vattr[l], sizeof va), memcpy(&raw, &ex->pipe.vattr[l], sizeof raw);
+            if (!va.fmt || va.stream != (uint32_t)b) continue;
+            if (at < (int)sizeof line - 24)
+                at += snprintf(line + at, sizeof line - at, " %d:fmt%#x+%u", l, (unsigned)raw.fmt, (unsigned)raw.offset);
+        }
         rt_log("vk_exec: vertex stream %#llx repacked, %s", (unsigned long long)ex->vbuf[b].address, line);
     }
 }
@@ -2302,6 +2342,18 @@ static int tup_draw(VkExec *ex, const GfxShader *fs) {
         if (t->img && cfg_get("XC3_TUP_DEBUG") && n++ < 20)
             rt_log("vk: game copy into %ux%u fmt %d (done %d)", t->img->width, t->img->height, (int)t->img->format,
                    TU.done.image != VK_NULL_HANDLE);
+        // At the scene's full size the copy gives the result's own pixels: they go into its target directly
+        if (late.image && TU.done.image && t->image && t->img && t->img->width == TU.done.w && t->img->height == TU.done.h &&
+            t->img->format == TU.done.format) {
+            VkTupImage dst = {t->image, t->img->format, VK_IMAGE_ASPECT_COLOR_BIT, t->img->width, t->img->height};
+            TU.copy_dst = t->image, TU.fix = TU.done;
+            TU.done.image = VK_NULL_HANDLE;
+            vk_exec_pass_end(ex);
+            vk_tup_copy(ex->cb, &TU.fix, &dst);
+            ex->recorded++;
+            ex->dirty |= VK_EXEC_DIRTY_VIEWPORT | VK_EXEC_DIRTY_SCISSOR;
+            return 1;
+        }
         if (res_scene_on() && t->image && t->img) {
             TU.copy_dst = t->image;
             TU.fix = TU.done.image ? TU.done
@@ -2357,6 +2409,10 @@ static int tup_draw(VkExec *ex, const GfxShader *fs) {
     // writes the frame size into an image of its own instead, which tup_fixup brings into the frame.
     TU.f.own_out = res_scene_on();
     TU.f.game_out = TU.f.own_out ? TU.f.out : (VkTupImage){0};
+    static int lazy = -1;
+    if (lazy < 0) lazy = rt_knob("TUP_LAZY", "1");
+    TU.f.lazy_game_out = lazy && vk_ctx()->feedback != VK_FEEDBACK_OFF;   // feedback_scan finds the reads
+    late = TU.f.lazy_game_out ? TU.f.game_out : (VkTupImage){0};
     if (TU.f.own_out) {
         unsigned out[2], scene[2];
         res_sizes(out, scene);

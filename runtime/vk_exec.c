@@ -156,10 +156,17 @@ static void pt_log(uint64_t frame) {
 }
 
 static uint32_t pt_begin_q;
+static int pt_new_sub;
 
 static void pt_pass_begin(VkExec *ex) {
     if (!pt_enabled()) return;
     pt_begin_q = pt_stamp(ex->cb);
+    PtRec *r = pt_prev_cb != ex->cb && pt_prev_q != ~0u ? malloc(sizeof *r) : NULL;
+    if (r) {   // from the last pass of the previous part to the first of this one: 6x0
+        *r = (PtRec){.qb = pt_prev_q, .qe = pt_begin_q, .qprev = ~0u, .k = {.w = pt_new_sub ? 7 : 6}};
+        vk_completion_add(ex->fence, pt_read, r);
+    }
+    pt_new_sub = 0;
     pt_draws0 = (uint32_t)vk_exec_frame.draws;
 }
 
@@ -174,6 +181,17 @@ static void pt_pass_end(VkExec *ex) {
     r->draws = (uint32_t)vk_exec_frame.draws - pt_draws0;
     pt_prev_cb = ex->cb, pt_prev_q = r->qe;
     vk_completion_add(ex->fence, pt_read, r);
+}
+
+// A span of other work under a name of its own: kind k shows as "<k>x0".
+static uint32_t pt_span_q[16];
+void vk_exec_pt_span(VkCommandBuffer cb, uint32_t kind, int end) {
+    if (!pt_enabled()) return;
+    if (!end) { pt_span_q[kind & 15] = pt_stamp(cb); return; }
+    PtRec *r = malloc(sizeof *r);
+    if (!r) return;
+    *r = (PtRec){.qb = pt_span_q[kind & 15], .qe = pt_stamp(cb), .qprev = ~0u, .k = {.w = kind}};
+    vk_completion_add(X.fence, pt_read, r);
 }
 
 void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
@@ -465,6 +483,10 @@ static void resolve_target(const tex_t *t, const view_t *v, int has_v, int depth
         if (view_format(t, v, 0, &fmt)) nvn_fmt = v->format;
         else warn_once(W_VIEW_FORMAT, "render target view format %#x of a format %#x texture: texture format used",
                        v->format, t->d.format);
+    }
+    if (img->own_format && fmt != img->format) {
+        static int n;
+        if (n++ < 20) rt_log("vk: XC3_RT_DCC: rendering in format %d to a compressed %ux%u target of format %d", (int)fmt, img->width, img->height, (int)img->format);
     }
     o->image = img->image;
     o->img = img;
@@ -1031,6 +1053,8 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
     split_draws = part_start = 0;
     part_t0 = kern_now_ns();
     x_here = 1;
+    pt_new_sub = 1;
+    if (n) vk_exec_pt_span(cb, 4, 0);
     if (n) vk_mem_mirror_begin(), vk_usnap_begin(handles, n, fence);
     for (int i = 0; i < n; i++) {
         if (!handles[i]) rt_fatal("vk: command handle %d of a submission is null", i);
@@ -1039,7 +1063,9 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
     vk_exec_pass_end(ex);
     x_here = 0;
     if (ex->recorded) vk_exec_barrier(ex);   // later submissions see this one's writes
+    if (n) vk_exec_pt_span(ex->cb, 4, 1), vk_exec_pt_span(ex->cb, 5, 0);
     if (n) ex->recorded += vk_mem_mirror_end(ex->cb, fence), vk_usnap_end(fence);   // VRAM mirror bytes the GPU wrote go back to guest memory
+    if (n) vk_exec_pt_span(ex->cb, 5, 1);
     if (ex->nviews) {
         ViewList *l = malloc(sizeof *l + sizeof(VkImageView) * (size_t)ex->nviews);
         if (!l) rt_fatal("vk: out of memory");

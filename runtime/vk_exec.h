@@ -162,6 +162,7 @@ void vk_exec_tup_present(VkImage img, VkFormat fmt, uint32_t w, uint32_t h);
 // Before a read of img (w x h in fmt) outside a pass: the scaled scene's result still waiting for the frame goes into
 // it when img is a presented image (vk_exec_draw.c). 1: it did.
 int vk_exec_tup_read(VkExec *ex, VkImage img, uint32_t w, uint32_t h, VkFormat fmt);
+int vk_exec_tup_late(VkExec *ex, VkImage img);   // fills the reconstruction's target before a read of img, outside a pass
 
 // XC3_DUMP=<frame> (vk_dump.c): between presents frame-1 and frame, every pass's targets and every dispatch's storage
 // images are copied out and written as PNGs to XC3_DUMP_DIR (default "dump"), with passes.txt (targets, pipelines,

@@ -12,14 +12,16 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "cpu_wait.h"
 #include "host.h"
 #include "vk.h"
 #include "platform/platform.h"
 
 #define RING_WORDS (1u << 21)   // 16 MiB: a part of a submission is ~1-2 MiB of packets in the town
 static uint64_t ring[RING_WORDS];
-static volatile uint64_t head, tail;   // words published by the producer / consumed by the recorder
-static volatile int32_t sleeping;         // the recorder waits for wake_ev
+static _Alignas(64) volatile uint64_t head;   // words published by the producer; its own cache line: rec_main monitors it
+static _Alignas(64) volatile uint64_t tail;   // words consumed by the recorder
+static _Alignas(64) volatile int32_t sleeping;         // the recorder waits for wake_ev
 static PlatEvent wake_ev;              // auto-reset
 static uint64_t put_h;                 // producer: words written (published up to head)
 static VkCommandBuffer rec_cb;         // the part being recorded (set while the recorder is idle)
@@ -55,7 +57,13 @@ static void rec_main(void *arg) {
     for (;;) {
         uint64_t h = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
         if (t == h) {
-            for (int i = 0; i < 4096 && t == h; i++) _mm_pause(), h = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
+            int spins = cpu_has_mwaitx() ? 64 : 4096;
+            for (int i = 0; i < spins && t == h; i++) _mm_pause(), h = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
+            if (t == h && spins == 64) {   // the rest of the same wait with the host core halted instead of spinning
+                cpu_monitorx(&head);
+                h = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
+                if (t == h) cpu_mwaitx(250000), h = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
+            }
             if (t == h) {
                 __atomic_store_n(&sleeping, 1, __ATOMIC_SEQ_CST);
                 h = __atomic_load_n(&head, __ATOMIC_SEQ_CST);

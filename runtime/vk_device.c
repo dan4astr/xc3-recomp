@@ -362,8 +362,12 @@ static int create_device(void) {
     {
         const char *e = cfg_get("XC3_FEEDBACK");
         int layout_ok = has_fbl && has_lr && c->fbl.attachmentFeedbackLoopLayout && c->lr.dynamicRenderingLocalRead;
+        // On the Steam Deck the restarts are cheaper: the game puts a barrier between hundreds of passes a frame, each of
+        // which moved five targets out of the feedback layout and back (2000 layout changes a frame in Colony 4, 4.5 ms
+        // of 35), while about 18 draws a frame need the feedback.
+        int restart = e && *e ? !strcmp(e, "restart") : vk_caps.radv_deck;
         g_vk.feedback = e && !strcmp(e, "0") ? VK_FEEDBACK_OFF
-                      : layout_ok && !(e && !strcmp(e, "restart")) ? VK_FEEDBACK_LAYOUT : VK_FEEDBACK_RESTART;
+                      : layout_ok && !restart ? VK_FEEDBACK_LAYOUT : VK_FEEDBACK_RESTART;
         rt_log("vk: feedback loops: %s (attachmentFeedbackLoopLayout %d, dynamicRenderingLocalRead %d)",
                g_vk.feedback == VK_FEEDBACK_LAYOUT ? "feedback layout + by-region barrier"
                : g_vk.feedback == VK_FEEDBACK_RESTART ? "pass restart + full barrier" : "off (XC3_FEEDBACK=0)",
