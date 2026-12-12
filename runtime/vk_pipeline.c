@@ -3088,8 +3088,10 @@ void vk_pipeline_stats(VkPipeStats *s) {
 }
 
 static PlatMutex save_lock = PLAT_MUTEX_INIT;   // one cache save at a time; shutdown takes it to destroy the cache
+static uint64_t saved_n;                        // pipelines built when the cache was last written, under save_lock
 
-void vk_pipeline_save(void) {
+// slack: the cache file is left as it is when at most this many pipelines were built since the last write.
+static void pipeline_save(uint64_t slack) {
     if (P.ready) keys_flush();
     if (P.ready && P.gpl) {
         rt_log("vk_pipeline: gpl: %llu fast links (%llu by workers; avg %.2f ms, max %.2f ms, %llu failed), %llu draws "
@@ -3123,15 +3125,31 @@ void vk_pipeline_save(void) {
         plat_mutex_unlock(&save_lock);
         return;
     }
+    VkPipeStats s;
+    vk_pipeline_stats(&s);
+    uint64_t n = s.graphics + s.compute;
+    if (slack && saved_n && n - saved_n <= slack) {
+        plat_mutex_unlock(&save_lock);
+        return;
+    }
     size_t size = 0;
     void *data = NULL;
     if (vkGetPipelineCacheData(P.device, P.cache, &size, NULL) == VK_SUCCESS && size && (data = malloc(size)) &&
         vkGetPipelineCacheData(P.device, P.cache, &size, data) == VK_SUCCESS) {
         if (!plat_file_write_atomic(P.cache_path, data, size)) rt_log("vk_pipeline: cannot write %s", P.cache_path);
+        else saved_n = n;
     }
     free(data);
     plat_mutex_unlock(&save_lock);
 }
+
+void vk_pipeline_save(void) { pipeline_save(0); }
+
+// At exit. The write goes through to the disk, and 69 MB on a Steam Deck's SD card took most of the 3 s between the
+// window closing and the process ending. The Steam button pressed in that gap left Steam's window an overlay of a game
+// that was gone, and gamescope showed the last frame until a reboot. The autosave has written all but the last
+// pipelines already, and the next run builds those again.
+void vk_pipeline_save_exit(void) { pipeline_save(256); }
 
 // The game never shuts the device down (boot.c and the window end the process), so the cache is saved while it
 // runs: at most every 20 s, and only after new pipelines were built. New pipeline keys are appended every 2 s.

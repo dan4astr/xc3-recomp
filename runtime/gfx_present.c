@@ -62,7 +62,9 @@ void gfx_window_focus_changed(int in) {
 void gfx_window_closed(void) {
     rt_log("gfx: window closed; exiting");
     fs_save_flush();
-    vk_pipeline_save();
+    uint64_t t0 = plat_now_ms();
+    vk_pipeline_save_exit();
+    rt_log("gfx: exit: pipeline cache %llu ms", (unsigned long long)(plat_now_ms() - t0));
     prof_write();   // plat_exit runs no atexit handlers
     plat_exit(0);
 }
