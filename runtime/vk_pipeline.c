@@ -908,12 +908,82 @@ static int spirv_nminmax(uint32_t *w, uint64_t n) {
     return changed;
 }
 
+// Keeps the rounding to half floats apart from the arithmetic before it, in vertex shaders that write a buffer with
+// compare-and-swap. XC3 makes its grass that way: a point draw computes the blades' vertices and stores them as half
+// floats with 16-bit writes (a compare-and-swap loop here). It does so twice a frame with two different shaders, for
+// the depth pre-pass and for the G-buffer, whose draws test EQUAL. Maxwell rounds the sum to 32 bits and the pack
+// rounds that to 16. RADV's ACO may fuse the two (v_fma_mixlo_f16, one rounding) where the sum has no other use, which
+// held for z in one shader and not in the other: every 50 frames or so one vertex differed by one step, its triangles
+// failed EQUAL, and the ground showed black holes in the shape of grass blades for one frame (Steam Deck). gl_Position
+// is Invariant for the same reason (tools/xlate/patches/0007), values that go through a buffer are not covered by it.
+// The operand's bits go through a signed integer min with +infinity, which changes positive NaNs only: the compiler
+// cannot fuse or move it (a float max with -65536 was moved past the rounding). XC3_SPLIT_HALF=0 turns it off.
+// Returns a new module, NULL when there is nothing to do.
+static uint32_t *spirv_split_half(const uint32_t *w, uint64_t n, uint64_t *out_n) {
+    enum { OP_EXT_INST_IMPORT = 11, OP_EXT_INST = 12, OP_ENTRY_POINT = 15, OP_TYPE_INT = 21, OP_TYPE_FLOAT = 22, OP_TYPE_VECTOR = 23,
+           OP_CONSTANT = 43, OP_CONSTANT_COMPOSITE = 44, OP_BITCAST = 124, OP_CAS = 230, PACK_HALF = 58, S_MIN = 39 };
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("XC3_SPLIT_HALF");
+        on = !(e && !strcmp(e, "0"));
+        if (!on) rt_log("vk_pipeline: XC3_SPLIT_HALF=0: half packs may fuse with the arithmetic before them");
+    }
+    if (!on) return NULL;
+    uint32_t glsl = 0, f32 = 0, u32 = 0, vec2 = 0, uvec2 = 0;
+    uint64_t at = 0, count = 0;   // at: right after the last of the types used
+    int vertex = 0, cas = 0;
+    for (uint64_t i = 5; i < n;) {
+        uint32_t op = w[i] & 0xffff, l = w[i] >> 16;
+        if (!l || i + l > n) return NULL;
+        if (op == OP_ENTRY_POINT && l >= 2) vertex = w[i + 1] == 0;
+        else if (op == OP_EXT_INST_IMPORT && l >= 3 && !strncmp((const char *)(w + i + 2), "GLSL.std.450", (l - 2) * 4)) glsl = w[i + 1];
+        else if (op == OP_TYPE_FLOAT && l >= 3 && w[i + 2] == 32) f32 = w[i + 1];
+        else if (op == OP_TYPE_INT && l == 4 && w[i + 2] == 32 && !w[i + 3]) u32 = w[i + 1], at = i + l;
+        else if (op == OP_TYPE_VECTOR && l == 4 && f32 && w[i + 2] == f32 && w[i + 3] == 2) vec2 = w[i + 1], at = i + l;
+        else if (op == OP_TYPE_VECTOR && l == 4 && u32 && w[i + 2] == u32 && w[i + 3] == 2) uvec2 = w[i + 1], at = i + l;
+        else if (op == OP_CAS) cas = 1;
+        else if (op == OP_EXT_INST && l == 6 && glsl && w[i + 3] == glsl && w[i + 4] == PACK_HALF) count++;
+        i += l;
+    }
+    if (!vertex || !cas || !count || !vec2 || !u32) return NULL;
+    uint64_t total = n + 4 + 4 + 5 + (4 + 7 + 4) * count, k = 0;
+    uint32_t *o = malloc(total * 4);
+    if (!o) return NULL;
+    uint32_t id = w[3], inf = id++, infs = id++;
+    memcpy(o, w, at * 4), k = at;
+    if (!uvec2) o[k++] = 4u << 16 | OP_TYPE_VECTOR, o[k++] = uvec2 = id++, o[k++] = u32, o[k++] = 2;
+    o[k++] = 4u << 16 | OP_CONSTANT, o[k++] = u32, o[k++] = inf, o[k++] = 0x7f800000u;
+    o[k++] = 5u << 16 | OP_CONSTANT_COMPOSITE, o[k++] = uvec2, o[k++] = infs, o[k++] = inf, o[k++] = inf;
+    for (uint64_t i = at; i < n;) {
+        uint32_t l = w[i] >> 16;
+        int pack = (w[i] & 0xffff) == OP_EXT_INST && l == 6 && w[i + 3] == glsl && w[i + 4] == PACK_HALF;
+        if (pack) {
+            o[k++] = 4u << 16 | OP_BITCAST, o[k++] = uvec2, o[k++] = id, o[k++] = w[i + 5];
+            o[k++] = 7u << 16 | OP_EXT_INST, o[k++] = uvec2, o[k++] = id + 1, o[k++] = glsl, o[k++] = S_MIN;
+            o[k++] = id, o[k++] = infs;
+            o[k++] = 4u << 16 | OP_BITCAST, o[k++] = vec2, o[k++] = id + 2, o[k++] = id + 1;
+            id += 3;
+        }
+        memcpy(o + k, w + i, l * 4);
+        if (pack) o[k + 5] = id - 1;
+        k += l, i += l;
+    }
+    o[3] = id;
+    *out_n = k;
+    static int said;
+    if (!said++) rt_log("vk_pipeline: half packs of buffer-writing vertex shaders stay apart (grass, XC3_SPLIT_HALF)");
+    return o;
+}
+
 static VkShaderModule make_module(const uint32_t *w, uint64_t words) {
     uint64_t fixed_n = 0;
     uint32_t *fixed = spirv_fixup(w, words, &fixed_n);
     if (!fixed && (fixed = malloc(words * 4))) memcpy(fixed, w, words * 4), fixed_n = words;
     if (fixed) spirv_nminmax(fixed, fixed_n);
     if (fixed) w = fixed, words = fixed_n;
+    uint64_t split_n = 0;
+    uint32_t *split = spirv_split_half(w, words, &split_n);
+    if (split) free(fixed), fixed = split, w = split, words = split_n;
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = (size_t)words * 4, .pCode = w};
     VkShaderModule m = VK_NULL_HANDLE;
     VkResult r = vkCreateShaderModule(P.device, &ci, NULL, &m);
