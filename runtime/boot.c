@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cfg.h"
 #include "fs.h"
@@ -326,12 +327,25 @@ static void hang_note_present(void) {
     if (s > 0) plat_thread_detach(plat_thread_new(state_watch, (void *)(uintptr_t)s, "state_watch"));
 }
 
+// The wall clock and the frame number every 10 s, so a moment a player names can be found in the log. Presenting thread.
+static void clock_line(uint64_t n) {
+    static uint64_t next;
+    uint64_t now = kern_now_ns();
+    if (now < next) return;
+    next = now + 10000000000ull;
+    struct tm tm;
+    if (!plat_localtime((int64_t)time(NULL), &tm)) return;
+    rt_log("clock: %04d-%02d-%02d %02d:%02d:%02d, frame %llu", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+           tm.tm_min, tm.tm_sec, (unsigned long long)n);
+}
+
 // A --seconds run ends at the first present after the world clock (game time since the save's first frame,
 // frame_step_world_us) passed S seconds, so a run covers the same game time at any frame rate; any other frame is
 // counted by the back end only.
 void rt_frame_presented(const tex_t *t, uint64_t n) {
     const RtConfig *cfg = rt_config();
     hang_note_present();
+    clock_line(n);
     series_shot(t, n);
     int64_t w = cfg->seconds ? frame_step_world_us() : -1;
     if (w < 0 || (double)w < cfg->seconds * 1e6) return;

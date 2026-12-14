@@ -830,9 +830,11 @@ static int query_stamp(uint64_t lo, uint64_t hi, uint32_t g) {
 //   queried for written pages; pages stamped after a pool's sgen are copied in by the CPU.
 // - GPU -> guest: the replay notes each GPU write into CPU-visible memory at record time (vk_mem_gpu_pending) and
 //   reports it at the fence (vk_gpu_written), which copies those bytes back into guest memory. Until then the CPU
-//   copies skip them: a page the CPU and the GPU both write keeps the GPU's bytes.
+//   copies skip them: a page the CPU and the GPU both write keeps the GPU's bytes. A write of the part about to be
+//   submitted does not hold a copy back: what the CPU wrote there comes before it.
 // XC3_SHADOW=1/0 forces the mode on or off; the default is on for Linux.
-typedef struct { uint64_t lo, hi, fence; } SRange;   // fence: of the submission that writes it, 0 unknown
+typedef struct { uint64_t lo, hi, fence; int sent; } SRange;   // fence: of the submission that writes it, 0 unknown;
+                                                                // sent: the part that writes it was submitted
 static PlatMutex shadow_lock = PLAT_MUTEX_INIT;   // after pool_lock; before gen_lock
 static PoolRec **stouch;                          // shadow_lock: pools resolved since the last sync
 static int nstouch, cstouch;
@@ -890,11 +892,11 @@ static void shadow_forget(PoolRec *r) {
     plat_mutex_unlock(&shadow_lock);
 }
 
-// shadow_lock held: copies guest [a, b) into the shadow, leaving out the bytes of GPU writes not copied back yet
+// shadow_lock held: copies guest [a, b) into the shadow, leaving out the bytes of submitted GPU writes not copied back yet
 // (spend from index i on).
 static void shadow_copy(PoolRec *r, uint64_t a, uint64_t b, int i) {
     for (; i < nspend; i++)
-        if (spend[i].lo < b && spend[i].hi > a) {
+        if (spend[i].sent && spend[i].lo < b && spend[i].hi > a) {
             if (spend[i].lo > a) shadow_copy(r, a, spend[i].lo, i + 1);
             if (spend[i].hi < b) shadow_copy(r, spend[i].hi, b, i + 1);
             return;
@@ -954,6 +956,7 @@ void vk_mem_shadow_sync(void) {
         s_syncs += (uint64_t)nstouch;
         nstouch = 0;
     }
+    for (int i = 0; i < nspend; i++) spend[i].sent = 1;   // the part goes to the queue next
     s_ticks += qpc() - t0;
     plat_mutex_unlock(&shadow_lock);
 }
@@ -962,7 +965,7 @@ void vk_mem_gpu_pending(uint64_t addr, uint64_t size) {
     if (!shadow_on || !size) return;
     plat_mutex_lock(&shadow_lock);
     if (nspend == cspend) grow((void **)&spend, &cspend, sizeof *spend);
-    spend[nspend++] = (SRange){addr, addr + size, vk_exec_recording_fence()};
+    spend[nspend++] = (SRange){addr, addr + size, vk_exec_recording_fence(), 0};
     plat_mutex_unlock(&shadow_lock);
 }
 
@@ -1006,7 +1009,7 @@ void vk_gpu_written(uint64_t addr, uint64_t size) {
             s_wb_bytes += n;
             s_wb_dup += size - n;
             if (fence) {   // merged with the ranges it touches, so the list stays short
-                SRange m = {addr, addr + size, fence};
+                SRange m = {addr, addr + size, fence, 1};
                 for (int i = 0; i < nwb_done;)
                     if (wb_done[i].lo <= m.hi && wb_done[i].hi >= m.lo) {
                         if (wb_done[i].lo < m.lo) m.lo = wb_done[i].lo;

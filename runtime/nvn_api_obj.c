@@ -727,6 +727,23 @@ NVN_API(nvnWindowAcquireTexture) {
     ret_x(c, NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS);
 }
 
+// The game takes a movie frame when movie_tick hands it over, before its next acquire, and at once reuses the buffers
+// the frame two back drew the movie with. One of them is a 16-byte flag: the GPU sets it to 100000 after converting a
+// frame, which moves later conversions off screen, and the CPU clears it for a new frame. Cleared while the GPU still
+// ran that older frame, the flag was set again by the write-back at its fence, the conversion drew nothing and the movie
+// became a slide show for as long as the game stayed in that phase. So while a movie plays, the wait the next acquire
+// would do for that frame comes before the hand-over.
+static void movie_reuse_wait(const win_t *o) {
+    if (o->magic != NVN_WIN_MAGIC || !movie_playing()) return;
+    int idx = o->active ? o->next % o->active : 0;
+    uint64_t done = idx >= 0 && idx < 4 ? o->done[idx] : 0;
+    if (!done || gfx_backend()->fence_done() >= done) return;
+    NVN_BLOCKING();
+    uint64_t p0 = perf_begin();
+    gfx_backend()->fence_wait(done, 2000000000ull);
+    perf_end(PERF_FENCE, p0);
+}
+
 // void nvnQueuePresentTexture(NVNqueue *q, NVNwindow *w, int index): queues the copy and returns at once. The display
 // time comes from the pacer: the back end's present thread holds the host present until then (back-edge pacing, as the
 // Switch's display flips at vblank), so the present cadence does not follow the replay time; one period later (at that
@@ -735,6 +752,7 @@ NVN_API(nvnWindowAcquireTexture) {
 NVN_API(nvnQueuePresentTexture) {
     win_t *o = arg_p(c, 1);
     int idx = (int)arg_x(c, 2);
+    movie_reuse_wait(o);
     movie_tick(c);   // ov_movie.c: hand over decoded movie frames that are due; needs the core, so before the wait
     NVN_BLOCKING();
     if (o->magic != NVN_WIN_MAGIC || idx < 0 || idx >= o->ntex || idx >= 4 || !o->tex[idx])

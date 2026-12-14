@@ -19,8 +19,13 @@
 // signalled at the next entry call or present, whichever comes first.
 // Pacing: the game shows one decoded frame per game frame, which plays a 30 fps movie at 30 fps only at 30 fps. So
 // decoded frames are handed over when their presentation time is due, counted from the first frame (movie_tick, at every
-// present on the presenting guest thread), at most one per present. When the game falls behind, a frame more than 1.5
-// periods late is dropped if the next one is due too, so the picture keeps time with the movie's sound.
+// present on the presenting guest thread), at most one per present. When the game falls behind, a frame more than 2.5
+// periods late is dropped if the next one is due too, so the picture keeps time with the movie's sound. (At 1.5 periods
+// one missed frame led to a drop, the drop to the next missed frame ten presents later, and so on.)
+// A movie that starts while the game still loads hands its first frame over early, and the game then feeds every later one
+// at the movie's rate but behind that clock (about 450 ms on the Steam Deck). Nothing can be caught up: a drop only left
+// the game short of a frame a moment later, in bursts. So after LATE_RUN frames in a row that were late and the only ones
+// decoded, the clock moves to the game's feed.
 // XC3_MOVIE_PACE=0 hands every decoded frame over at the next present; XC3_MOVIE_HOST=0 leaves every decoder to the
 // library (which aborts at the first movie).
 #include <emmintrin.h>
@@ -73,6 +78,9 @@ typedef struct {
     unsigned owed;                           // events to signal on the next guest thread (bit per MOVIE_EV_*)
     uint64_t t0;                             // host time of the first frame handed over (pacing)
     int64_t pts0;                            // its presentation time (us)
+    int64_t last_time;                       // presentation time of the frame handed over last
+    int late_run;                            // frames in a row handed over late with no other one decoded
+    uint64_t late_min;                       // the least lateness among them (ns)
     MovieStats st;
     PlatMutex mu;
     PlatCond work, idle;
@@ -343,6 +351,8 @@ static void unlock_back(Movie *m, int away) {
     kern_core_back(&away);
 }
 
+#define LATE_RUN 30
+
 static void reset_queues(Movie *m) {
     m->nin_free = 0;
     for (int i = 0; i < IN_BUFS; i++) m->in_free[m->nin_free++] = i;
@@ -351,6 +361,7 @@ static void reset_queues(Movie *m) {
     m->eos_in = 0;
     m->sent = 0;
     m->t0 = 0;
+    m->late_run = 0;
 }
 static void release_codec(Movie *m) {   // m->mu held, worker quiesced
     if (m->vpx_live) {
@@ -375,7 +386,7 @@ static uint64_t due_at(const Movie *m, const Ready *d) {
     if (ahead < 0) ahead = 0;
     return m->t0 + (uint64_t)ahead * 1000;
 }
-// One present: drop leading frames more than 1.5 periods late while the next one is due too, then hand over at most one
+// One present: drop leading frames more than 2.5 periods late while the next one is due too, then hand over at most one
 // due frame (end of stream right after the last frame).
 static void release_due(Movie *m, uint64_t now) {
     if (!m->ndecoded) return;
@@ -389,7 +400,7 @@ static void release_due(Movie *m, uint64_t now) {
     while (m->ndecoded > 1 && m->t0 && !(m->decoded[0].flags & MOVIE_FLAG_EOS) &&
            !(m->decoded[1].flags & MOVIE_FLAG_EOS)) {
         uint64_t due = due_at(m, &m->decoded[0]), next = due_at(m, &m->decoded[1]);
-        if (now < next || now - due <= (next - due) * 3 / 2) break;
+        if (now < next || now - due <= (next - due) * 5 / 2) break;
         m->out_held[m->decoded[0].index] = 0;
         m->st.dropped++;
         memmove(m->decoded, m->decoded + 1, (size_t)--m->ndecoded * sizeof *m->decoded);
@@ -401,7 +412,20 @@ static void release_due(Movie *m, uint64_t now) {
             m->t0 = now;
             m->pts0 = d.time;
         }
-        if (now < due_at(m, &d)) return;
+        uint64_t due = due_at(m, &d), late = now - due;
+        if (now < due) return;
+        int64_t period = d.time - m->last_time;   // us
+        if (m->ndecoded == 1 && period > 0 && late > (uint64_t)period * 1500) {
+            if (!m->late_run++ || late < m->late_min) m->late_min = late;
+            if (m->late_run == LATE_RUN) {
+                m->t0 += m->late_min;
+                m->late_run = 0;
+                rt_log("movie: the game feeds frames %.0f ms behind the clock of the first one: the clock follows", m->late_min / 1e6);
+            }
+        } else {
+            m->late_run = 0;
+        }
+        m->last_time = d.time;
     }
     memmove(m->decoded, m->decoded + 1, (size_t)--m->ndecoded * sizeof *m->decoded);
     m->ready[m->nready++] = d;
