@@ -89,6 +89,9 @@
 # least split_us microseconds long (0 to 20000).
 # split_draws = 64
 # split_us = 1000
+# Steam Deck: large render targets keep the GPU's colour compression. About 2 fps more, but rocks show flickering
+# blocks (0 = off).
+# rt_dcc = 0
 
 # Vulkan.
 # Vulkan validation layer: checks every call and slows the game down a lot. Needs the layer installed (Vulkan SDK).

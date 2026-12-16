@@ -368,8 +368,9 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
     if (fb_usage) ci.usage = usage |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
     // Render targets without MUTABLE_FORMAT: before GFX11, RADV gives a MUTABLE_FORMAT colour image no delta colour
     // compression (DCC) unless every view format is listed and of one kind. Views in the image's own format need no flag.
+    // Off by default: on the Deck it gains about 2 fps but leaves flickering 8x8 blocks on rocks.
     static int rt_dcc = -1;
-    if (rt_dcc < 0) rt_dcc = rt_knob("RT_DCC", vk_caps.radv_deck ? "1" : "0"), rt_log("vk: render targets without MUTABLE_FORMAT: %d (XC3_RT_DCC)", rt_dcc);
+    if (rt_dcc < 0) rt_dcc = rt_knob("RT_DCC", "0"), rt_log("vk: render targets without MUTABLE_FORMAT: %d (XC3_RT_DCC)", rt_dcc);
     int big_rt = !ds && (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && type == VK_IMAGE_TYPE_2D && samples == 1 && !block_views &&
                  (uint64_t)w * h > 512 * 512;
     // Not the G-buffer normals (RGB10A2) and the R32UI target: shaders load them through views of another format.

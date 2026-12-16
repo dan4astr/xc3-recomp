@@ -2,6 +2,9 @@
 
 **XC3 Recomp** is a static recompilation of *Xenoblade Chronicles 3* (Nintendo Switch, 2022) into a native Windows x86-64 application ([docs/architecture.md](docs/architecture.md)). It is a fork of [XCX Recomp](https://github.com/jmars125/xcx-recomp), itself a fork of [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) by Valiantsin Dzerakh.
 
+> [!NOTE]
+> This is a fork tuned for the **Steam Deck OLED** on a 4K TV: 1080p with FSR 3.1 at a steady 30 fps. What changed, the settings and the known problems: [docs/steam-deck.md](docs/steam-deck.md). The port itself is by [jmars125](https://github.com/jmars125/xc3-recomp).
+
 > [!IMPORTANT]
 > **No game files are included.** You need your own legally obtained copy of *Xenoblade Chronicles 3*, dumped from your own console: the base game and the 2.2.1 update (the add-on content is optional). Instructions for obtaining those files will not be provided.
 >
