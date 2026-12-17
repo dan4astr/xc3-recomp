@@ -53,6 +53,7 @@ Fixed:
 - Dark squares around footprints on sand ([#108](https://github.com/jmars125/xc3-recomp/issues/108)). The footprint shader takes the square root of a negative number and saturates it. The Switch makes 0 of that, RADV kept the NaN and it went into the ground's normals. `FClamp` is now `NClamp`.
 - Black holes flashing in the grass for one frame. The game computes every blade twice, in two shaders, and the driver rounded one of them differently.
 - Pre-rendered movies that turned into a slide show, in about one start out of four. The GPU's late write-back erased the flag that asks for the next movie frame. After the fix, 24 runs out of 24 were smooth.
+- The picture breaking up for a frame or two when a cutscene cuts to another camera. FSR 3 mixed the old view into the new one. The fix is [oakosb's pull request 126](https://github.com/jmars125/xc3-recomp/pull/126), checked here on the Deck with frames captured around every cut.
 - A controller that did nothing until it was moved to first place in Steam. The gamepad you press is now the one in use.
 - `render_scale = 100` drew the scene at half the size per side. It now draws all of it.
 

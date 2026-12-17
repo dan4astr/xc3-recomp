@@ -2384,11 +2384,13 @@ static int tup_samples_image(const VkExec *ex, VkImage img) {
 // depth (3) and, from its block c4, the jitter phase ([2].z); the last records the upscaler into its target instead.
 static int tup_draw(VkExec *ex, const GfxShader *fs) {
     int role = vk_tup_role(fs);
+    static int cut = -1;   // XC3_TUP_CUT=0: without the camera-cut reset and the direct copy
+    if (cut < 0) cut = rt_knob("TUP_CUT", "1");
     // In real-time event scenes and the prologue battle (issue #69), XC3 composites the 2x reconstruction target
     // directly into the frame-size target through a scene-size viewport (widen_now == 1). When that draw is a known
     // unblended plain resample (3444fa67f4a6dd2e or VK_TUP_COPY) sampling the reconstruction target, replace it with a
     // direct 1:1 copy of TU.done so the upscaler's frame-size result reaches the frame without a 2x round-trip.
-    if ((role == VK_TUP_COPY || (!role && tup_plain_resample(fs))) && TU.done.image && res_scene_on() && widen_now &&
+    if (cut && (role == VK_TUP_COPY || (!role && tup_plain_resample(fs))) && TU.done.image && res_scene_on() && widen_now &&
         !(ex->pipe.color.blend_en & 1)) {
         const VkExecTarget *t = &ex->color[0];
         if (t->image && t->img && t->img->width == TU.done.w && t->img->height == TU.done.h &&
@@ -2414,7 +2416,7 @@ static int tup_draw(VkExec *ex, const GfxShader *fs) {
     // vk_tup_reset() was never called, leaving stale temporal history across the cut. Gate on the known EXEC_MODE = 1
     // shader hash, !TU.ran (so normal frames on both scaled and unscaled paths never re-trigger), and a recent
     // reconstruction target, then reset history and dispatch the upscaler with reset = 1.
-    if (!role && !TU.captured && !TU.ran && !TU.done.image && TU.recon_img[0] && tup_plain_resample(fs) &&
+    if (cut && !role && !TU.captured && !TU.ran && !TU.done.image && TU.recon_img[0] && tup_plain_resample(fs) &&
         !(ex->pipe.color.blend_en & 1)) {
         const VkExecTarget *t = &ex->color[0];
         if (t->image && t->img && tup_recon_match(t->image, t->img->width, t->img->height) &&
@@ -2473,6 +2475,7 @@ static int tup_draw(VkExec *ex, const GfxShader *fs) {
                     rt_log("vk: temporal upscale off: the upscaler did not record on cut; the game's reconstruction from now on");
                     return 0;
                 }
+                late = (VkTupImage){0};   // the record above filled the game's target at once
                 if (f->own_out && !vk_tup_result(&TU.done)) TU.done.image = VK_NULL_HANDLE;
                 ex->recorded++;
                 ex->dirty = VK_EXEC_DIRTY_ALL;
