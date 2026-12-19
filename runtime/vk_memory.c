@@ -66,6 +66,7 @@ typedef struct PoolRec {
     uint8_t *smap;                     // its mapping; offsets as in buf (from import_lo)
     uint32_t sgen;                     // gen_lock: every page write stamped up to this generation is in the shadow
     volatile uint8_t stouched;         // on the touched list: the GPU may use it in the submission being recorded
+    uint64_t sfence;                   // shadow_lock: the submission value its shadow was last synced for, 0 none
 } PoolRec;
 
 static void mirror_forget(PoolRec *r);   // pool_lock exclusive: off the mirrored list
@@ -832,6 +833,11 @@ static int query_stamp(uint64_t lo, uint64_t hi, uint32_t g) {
 //   reports it at the fence (vk_gpu_written), which copies those bytes back into guest memory. Until then the CPU
 //   copies skip them: a page the CPU and the GPU both write keeps the GPU's bytes. A write of the part about to be
 //   submitted does not hold a copy back: what the CPU wrote there comes before it.
+// - Once per submission: with the replay split into parts (vk_exec.c maybe_split) a pool an earlier part already
+//   synced is not synced again for a later part of the same submission. The earlier part may still be running on the
+//   GPU and reading that shadow, and what the CPU wrote since is the game's next frame (it rewrites its buffers after
+//   the submit, with no fence): copying it in tore what the running part read. On the Steam Deck the sea turned white
+//   for a frame, a few tiles or the whole surface, more often the slower the frames. XC3_SHADOW_ONCE=0 syncs every part.
 // XC3_SHADOW=1/0 forces the mode on or off; the default is on for Linux.
 typedef struct { uint64_t lo, hi, fence; int sent; } SRange;   // fence: of the submission that writes it, 0 unknown;
                                                                 // sent: the part that writes it was submitted
@@ -945,13 +951,22 @@ static void shadow_sync_pool(PoolRec *r) {
     if (run) shadow_copy(r, run, hi, 0);
 }
 
-void vk_mem_shadow_sync(void) {
+void vk_mem_shadow_sync_part(uint64_t fence) {
     if (!shadow_on) return;
+    static int once = -1;
+    if (once < 0) once = rt_knob("SHADOW_ONCE", "1");
+    if (!once) fence = 0;
     uint64_t t0 = qpc();
     plat_mutex_lock(&shadow_lock);
     if (nstouch) {
         plat_mutex_lock(&gen_lock);
-        for (int i = 0; i < nstouch; i++) shadow_sync_pool(stouch[i]), stouch[i]->stouched = 0;
+        for (int i = 0; i < nstouch; i++) {
+            PoolRec *r = stouch[i];
+            r->stouched = 0;
+            if (fence && r->sfence == fence) continue;   // an earlier part of this submission synced it
+            shadow_sync_pool(r);
+            r->sfence = fence;
+        }
         plat_mutex_unlock(&gen_lock);
         s_syncs += (uint64_t)nstouch;
         nstouch = 0;
@@ -960,6 +975,8 @@ void vk_mem_shadow_sync(void) {
     s_ticks += qpc() - t0;
     plat_mutex_unlock(&shadow_lock);
 }
+
+void vk_mem_shadow_sync(void) { vk_mem_shadow_sync_part(0); }
 
 void vk_mem_gpu_pending(uint64_t addr, uint64_t size) {
     if (!shadow_on || !size) return;
