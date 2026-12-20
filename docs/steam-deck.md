@@ -54,6 +54,7 @@ Fixed:
 - Black holes flashing in the grass for one frame. The game computes every blade twice, in two shaders, and the driver rounded one of them differently.
 - Pre-rendered movies that turned into a slide show, in about one start out of four. The GPU's late write-back erased the flag that asks for the next movie frame. After the fix, 24 runs out of 24 were smooth.
 - The picture breaking up for a frame or two when a cutscene cuts to another camera. FSR 3 mixed the old view into the new one. The fix is [oakosb's pull request 126](https://github.com/jmars125/xc3-recomp/pull/126), checked here on the Deck with frames captured around every cut.
+- The sea turning white for one frame, in tiles or all at once, more often at low frame rates. When a frame was sent to the GPU in parts (`split_draws`), every part copied the game's latest writes again, so a later part overwrote buffers the GPU was still reading for an earlier one with the next frame's data. Each buffer is now copied once per submission. On a save on the boat, 0 white flashes in 4 runs of 5.5 minutes, against 3 to 15 per run before. `XC3_SHADOW_ONCE=0` turns the fix off.
 - A controller that did nothing until it was moved to first place in Steam. The gamepad you press is now the one in use.
 - `render_scale = 100` drew the scene at half the size per side. It now draws all of it.
 
